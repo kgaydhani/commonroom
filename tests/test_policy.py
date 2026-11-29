@@ -38,6 +38,7 @@ NEW = {"prompt_max_tokens": 700, "templates_max_tokens": 3300,   # commonroom#23
        "pie_idle_minutes": 60,                                    # commonroom#240: today's [share] idle_minutes
        "pie_notice_margin": 1, "pie_own_active_minutes": 20,      # commonroom#243
        "cold_return_minutes": 60, "cold_return_context": 150000,   # commonroom#367
+       "cold_return_fresh_starts": 3, "cold_return_write_read_ratio": 40,   # commonroom#635
        "stamp_cooldown_seconds": 900,   # commonroom#434
        "handoff_offer_hours": 72,       # commonroom#384
        "unread_note_hours": 24,         # commonroom#588
@@ -169,7 +170,8 @@ class ProjectOverride(unittest.TestCase):
             self.dispatcher("a", {"pie_idle_minutes": 30})
         with self.assertRaisesRegex(ValueError, "owner_floor_weekly is room-wide only because it keeps the owner's"):
             self.dispatcher("a", {"owner_floor_weekly": 1})
-        for name in ("cold_return_minutes", "cold_return_context", "handoff_offer_hours"):
+        for name in ("cold_return_minutes", "cold_return_context", "cold_return_fresh_starts",
+                     "cold_return_write_read_ratio", "handoff_offer_hours"):
             self.assertIn(name, policy.GLOBAL_ONLY)
             with self.assertRaisesRegex(ValueError, f"{name} is room-wide only because it shapes the owner's own"):
                 self.dispatcher("a", {name: policy.DEFAULTS[name]})
