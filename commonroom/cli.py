@@ -704,7 +704,7 @@ def cmd_page(args) -> int:
     if not cfg.get("_root"):
         print("No room.toml found; run inside a project")
         return 2
-    for path in pageexport.export(cfg, Path(args.folder)):
+    for path in pageexport.export(cfg, Path(args.folder), last_opened=args.last_opened):
         print(f"Wrote {path}")
     return 0
 
@@ -1491,6 +1491,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("stop", help="ask the running dispatcher to exit after its current job").set_defaults(func=cmd_stop)
     p = sub.add_parser("dashboard", help="local dashboard on http://127.0.0.1:8770"); p.add_argument("--port", type=int, default=8770); p.set_defaults(func=cmd_dashboard)
     p = sub.add_parser("page", help="the one page: `page export FOLDER` writes it as static, read-only, noindex files"); p.add_argument("action", choices=["export"]); p.add_argument("folder"); p.set_defaults(func=cmd_page)
+    p.add_argument("--last-opened", type=float, help="build time (Unix seconds) of the last export the owner opened, if known")
     p = sub.add_parser("suggest", help="owner: propose an idea for the director to triage"); p.add_argument("title"); p.add_argument("--body"); p.set_defaults(func=cmd_suggest)
     p = sub.add_parser("submit", help="owner: deliver an assigned task"); p.add_argument("issue", type=int); p.add_argument("--note"); p.set_defaults(func=cmd_submit)
     p = sub.add_parser("reddit", help="read-only Reddit research through public archives (small reads only)"); p.add_argument("query"); p.add_argument("--sub", help="subreddit (required: Arctic Shift needs one)"); p.add_argument("--comments", action="store_true"); p.add_argument("--limit", type=int, default=25); p.add_argument("--json", action="store_true"); p.set_defaults(func=cmd_reddit)

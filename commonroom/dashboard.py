@@ -85,14 +85,36 @@ def _cached_trail(p, notes) -> dict:
     return cached(key, 60, lambda: handshake.trail(p, notes))
 
 
-def page_data(cfg: dict) -> dict:
+def _board_activity(repo: str | None, log: tuple[str, int] | None, since: float) -> dict:
+    day = time.strftime("%Y-%m-%d", time.gmtime(since))
+    result = {"merged": [], "closed": []}
+    if repo:
+        for key, cmd in (("merged", "pr"), ("closed", "issue")):
+            result[key] = cached(f"activity:{key}:{repo}:{day}", 60, lambda: board.gh([
+                cmd, "list", "--repo", repo, "--state", key, "--search", f"{key}:>={day}",
+                "--limit", "1000", "--json", f"number,title,{key}At,url"]) or [])
+    if log:
+        log_repo, log_number = log
+        result["decisions"] = cached(f"activity:log:{log_repo}:{log_number}", 60, lambda: (board.gh([
+            "issue", "view", str(log_number), "--repo", log_repo, "--json", "comments"]) or {}).get("comments", []))
+    unavailable = [key for key, value in result.items() if isinstance(value, dict)]
+    for key in unavailable:
+        result[key] = []
+    capped = [key for key in ("merged", "closed") if len(result[key]) == 1000]
+    messages = [f"Couldn't read {', '.join(unavailable)} activity."] if unavailable else []
+    if capped:
+        messages.append(f"GitHub returned its first 1,000 {', '.join(capped)} items.")
+    return {**result, "error": " ".join(messages) or None}
+
+
+def page_data(cfg: dict, *, now: float | None = None, last_opened: float | None = None) -> dict:
     """The one page's data (commonroom#248): see `commonroom.page`."""
     ledger = Ledger()
     try:
         trusted = config_mod.trusted(cfg)
-        return page.page_state(ledger, cfg, time.time(),
+        return page.page_state(ledger, cfg, time.time() if now is None else now,
                                queue=lambda repo: cached("owner:" + repo, 30, lambda: owner_queue(repo, trusted)),
-                               trail=_cached_trail)
+                               trail=_cached_trail, last_opened=last_opened, activity=_board_activity)
     finally:
         ledger.close()
 
