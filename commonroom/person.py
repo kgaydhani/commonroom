@@ -1,10 +1,8 @@
 """The owner's person file (commonroom#573, docs/layer.md conclusion 2): one small file in the room home, `person.md`,
-with a hard cap, one dated line per fact. Long instruction files and injected memory cost tokens and lower task
-success, so the cap is enforced here, in code, and never raised by a project: the limits are `person_max_lines` and
-`person_max_tokens` in commonroom/ways/policy.toml. Tokens are estimated as characters / 4, rounded up.
+with one dated line per fact. The room-wide targets `person_max_lines` and `person_max_tokens` in
+commonroom/ways/policy.toml are reported, not enforced. Tokens are estimated as characters / 4, rounded up.
 
-Line format: `YYYY-MM-DD text`. `add` refuses a line that looks like a secret (`SECRET_PATTERNS`) and any addition
-that would pass either limit, listing the oldest lines so the owner can remove one."""
+Line format: `YYYY-MM-DD text`. `add` refuses a line that looks like a secret (`SECRET_PATTERNS`)."""
 from __future__ import annotations
 
 import os
@@ -18,7 +16,7 @@ from commonroom import ledger as ledger_mod, policy
 FILENAME = "person.md"
 MAX_LINES = policy.DEFAULTS["person_max_lines"]
 MAX_TOKENS = policy.DEFAULTS["person_max_tokens"]
-OLDEST_SHOWN = 5
+CACHE_READ_USD_PER_TOKEN = 0.0000002  # Estimate from the #629 scout report.
 # What looks like a token or password. Short on purpose: a refusal costs the owner one reworded line.
 SECRET_PATTERNS = (
     ("a GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}|\bgithub_pat_[A-Za-z0-9_]{20,}")),
@@ -45,6 +43,14 @@ def tokens(lines: list[str]) -> int:
     return -(-sum(len(x) + 1 for x in lines) // 4)
 
 
+def target_overages(line_count: int, token_count: int) -> list[str]:
+    """Describe each exceeded target, including the size and the amount over."""
+    return [f"{count} {unit} ({count - target} over the target of {target})"
+            for count, target, unit in ((line_count, MAX_LINES, "lines"),
+                                        (token_count, MAX_TOKENS, "estimated tokens"))
+            if count > target]
+
+
 def load(home: Path | None = None) -> list[str]:
     target = path(home)
     if not target.exists():
@@ -66,8 +72,7 @@ def secret_kind(text: str) -> str | None:
 
 
 def add(text: str, home: Path | None = None, today: date | None = None) -> list[str]:
-    """Add one dated line and return the file's lines. Raises PersonError for an empty or multi-line text, a secret,
-    or an addition past either cap (naming the oldest lines)."""
+    """Add one dated line and return the file's lines. Refuse empty text and suspected secrets."""
     text = " ".join(text.split())
     if not text:
         raise PersonError("nothing to add: the line is empty")
@@ -77,11 +82,6 @@ def add(text: str, home: Path | None = None, today: date | None = None) -> list[
     lines = load(home)
     new = f"{(today or date.today()).isoformat()} {text}"
     after = lines + [new]
-    if len(after) > MAX_LINES or tokens(after) > MAX_TOKENS:
-        oldest = "\n".join(f"  {i}. {x}" for i, x in enumerate(lines[:OLDEST_SHOWN], 1))
-        raise PersonError(f"refused: the file would pass its cap ({len(after)} lines of {MAX_LINES}, about "
-                          f"{tokens(after)} tokens of {MAX_TOKENS}). Remove one with `room person remove <n>`. "
-                          f"Oldest lines:\n{oldest}")
     save(after, home)
     return after
 
@@ -102,7 +102,7 @@ def stale(lines: list[str], today: date, days: int) -> list[tuple[int, str]]:
 
 def from_note(note: dict, home: Path | None = None, today: date | None = None) -> list[str]:
     """Turn a note of kind `correction` (as `handshake.read_notes` returns it) into one dated line, through `add`, so the
-    same cap and secret check apply. The line is the note's first non-empty line, dated by the note when it has a date."""
+    same secret check applies. The line is the note's first non-empty line, dated by the note when it has a date."""
     if note.get("kind") != "correction":
         raise PersonError(f"refused: {note.get('name')} is a note of kind {note.get('kind') or 'none'}, not a correction.")
     first = next((x for x in (note.get("text") or "").splitlines() if x.strip()), "")
