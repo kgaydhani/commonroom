@@ -6,10 +6,12 @@ estimate, because the meter is plan-wide (see `commonroom.pie`); the page marks 
 """
 from __future__ import annotations
 
+import math
+import re
 from pathlib import Path
 
 from commonroom import board, config as config_mod, glance, handshake, limits, metrics, pie, registry as registry_mod, standings
-from commonroom.dispatch import pie_active, pie_holds, verdicts
+from commonroom.dispatch import log_issue_number, pie_active, pie_holds, verdicts
 from commonroom.liveness import orphaned
 from commonroom.localboard import LocalBoard
 
@@ -144,17 +146,82 @@ def _trail(reg, key: str, now: float, board_trail) -> dict:
     return {"trail": out, **({"trail_error": error} if error else {})}
 
 
-def _local_tasks(p) -> list[dict]:
+def _local_tasks(local_board, items) -> list[dict]:
     """A local-board project's open `owner:human` items, shaped as the queue shapes them; the url is the item's folder."""
-    folder = handshake.folder_of(p)
     return [{"number": i["number"], "title": i["title"], "due": board.due_date(i["body"]),
-             "url": str(LocalBoard(folder).items / str(i["number"]))}
-            for i in LocalBoard(folder).open_issues(None) if any(l["name"] == board.OWNER_LABEL for l in i["labels"])]
+             "url": str(local_board.items / str(i["number"]))}
+            for i in items if i["state"] == "OPEN" and any(l["name"] == board.OWNER_LABEL for l in i["labels"])]
 
 
-def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts: Path | None = None, trail=None) -> dict:
+def _source(text, repo, *, pr=False) -> dict:
+    ref = re.search(r"(?:(PR)\s+)?#(\d+)", text, re.I)
+    if not ref:
+        return {}
+    number = int(ref[2])
+    kind = "pull" if pr or ref[1] else "issues"
+    return {"number": number, **({"url": f"https://github.com/{repo}/{kind}/{number}"} if repo else {})}
+
+
+def _activity(runs, cfg, items, waiting, remote, since, now) -> dict:
+    local = config_mod.board_kind(cfg) == "local"
+    repo = None if local else cfg["project"].get("repo")
+    log = log_issue_number(cfg)
+    log_repo = repo
+    if not log:
+        other, _, number = str((cfg.get("director") or {}).get("log_issue") or "").rpartition("#")
+        if re.fullmatch(r"[\w.-]+/[\w.-]+", other) and number.isdecimal():
+            log_repo, log = other, int(number)
+    remote_log = (log_repo, log) if log_repo and log else None
+    found = remote(repo, remote_log, since) if remote and (repo or remote_log) else {}
+    error = found.get("error")
+    landed, decisions, failed = [], [], []
+    merged_numbers = {i["number"] for i in found.get("merged", [])}
+    for rows, date, verb in ((found.get("merged", []), "mergedAt", "Merged"),
+                             (items if local else found.get("closed", []), "closedAt", "Closed")):
+        for i in rows:
+            at = handshake._created(i.get(date))
+            if at is not None and since < at <= now:
+                landed.append({"at": at, "number": i["number"], "text": f"{verb} #{i['number']} {i['title']}",
+                               **({"url": i["url"]} if i.get("url") else {})})
+    comments = ([c for i in items if i["number"] == log for c in i["comments"]]
+                if local and not remote_log else found.get("decisions", []))
+    for c in comments:
+        at = handshake._created(c.get("createdAt"))
+        body = (c.get("body") or "").strip()
+        marked = re.match(r"(?:\[room\]\s*)?\[agent:director\]\s*(.+)", body, re.S)
+        login = ((c.get("author") or {}).get("login") or "").lower()
+        if marked and login in config_mod.trusted(cfg) and at is not None and since < at <= now:
+            text = marked[1].strip()
+            decisions.append({"at": at, "text": text, **_source(f"#{log}", log_repo),
+                              **({"url": c["url"]} if c.get("url") else {})})
+    for r in runs:
+        at, task = r["ended_at"], r["task"] or ""
+        if not local and r["role"] == "merge" and r["status"] == "done" and (number := metrics.pr_of(r)):
+            if number not in merged_numbers:
+                landed.append({"at": at, "text": f"Merged PR #{number}", **_source(f"PR #{number}", repo)})
+                merged_numbers.add(number)
+        if r["role"] == "director" and not log:
+            for o in r["outputs"]:
+                if o.get("kind") == "director" and (text := o.get("ref")):
+                    decisions.append({"at": at, "text": text, **_source(text, repo)})
+        if r["status"] in ("failed", "blocked", "room-error"):
+            failed.append({"at": at, "text": f"{r['role']} {task} ({r['status']})".replace("  ", " "),
+                           **_source(task, repo)})
+    waiting = [{**i, "url": None if local else i["url"],
+                "text": f"#{i['number']} {i['title']}" + (f" (due {i['due']})" if i.get("due") else "")} for i in waiting]
+    numbers = {i.get("number") for i in landed + decisions + failed + waiting}
+    return {"landed": sorted(landed, key=lambda i: -i["at"]), "owner_tasks": waiting,
+            "decisions": sorted(decisions, key=lambda i: -i["at"]), "failed": failed, "activity_error": error,
+            "local_items": [{k: i[k] for k in ("number", "title", "body")} for i in items if i["number"] in numbers]}
+
+
+def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts: Path | None = None, trail=None,
+               *, last_opened: float | None = None, activity=None) -> dict:
     """The page as data. `reg`: the registry (default: the room home's); `queue(repo)`: the owner's open tasks there;
-    `trail(project, notes)`: the board's issues for those notes (`handshake.trail`; without it sections carry no trail)."""
+    `trail(project, notes)`: the board's issues for those notes. `activity(repo, (log_repo, log_number), since)` reads GitHub.
+    `last_opened` is the build time of the previous export the owner actually opened, when supplied."""
+    known_open = last_opened is not None and math.isfinite(last_opened) and 0 <= last_opened <= now
+    since = last_opened if known_open else now - 86400
     problem = None
     try:
         reg = reg if reg is not None else registry_mod.load(registry_mod.default_path())
@@ -185,52 +252,59 @@ def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts:
         pie_verdict = {"go": None, "reason": "not asked: the gate holds first"}
     else:
         pie_verdict = {"go": PROVIDER not in holds, "reason": holds.get(PROVIDER, "no hold on new model work")}
-    rows, sections = [], []
+    rows, sections, allowed = [], [], {}
     if report:
         active = pie_active(ledger, names, PROVIDER, now)
         for s in report.rows:
             ok = pie.may_start(report.rows, active, s.name)[0]
+            allowed[s.name] = ok
             rows.append({"name": s.name, "share": s.share, "spent_est": s.spent, "room_est": report.room(s.name),
                          "own_sessions_est": report.own.get(s.name, 0.0), "line": s.allowed, "state": _state_word(s, ok),
                          "when": s.when,
                          "work": reg.projects[s.name].work if s.name in reg.projects else None})
-            sections.append({"name": s.name, **_project(ledger, names[s.name], now, s, ok, win, slack, _is_local(reg.projects.get(s.name))),
-                             "unread": _unread(ledger, reg, s.name, now),
-                             **(_trail(reg, s.name, now, trail) if trail and s.name in reg.projects else {})})
         rows.append({"name": "you (unassigned)", "share": report.owner_share, "spent_est": report.owner_use,
                      "room_est": None, "own_sessions_est": None, "line": report.owner_share * win.elapsed, "state": "yours",
                      "when": None, "work": None})
     elif not reg.projects:
         sections.append({"name": host or "this project", **_project(ledger, host, now, None, True, win, slack, config_mod.board_kind(cfg) == "local")})
-    waiting = []
-    local = set()
+    waiting, owner_by_repo = [], {}
+    by_name = {s.name: s for s in report.rows} if report else {}
     for key, p in reg.projects.items():
+        own, items, tasks = {}, [], []
         try:
-            if handshake._local(p):
-                local.add(key)
-                waiting += [{"project": key, **t} for t in _local_tasks(p)]
+            own = config_mod.load(Path(p.path) / "room.toml", follow_host=False)
+            if config_mod.board_kind(own) == "local":
+                local_board = LocalBoard(handshake.folder_of(p))
+                items = local_board.all_issues()
+                tasks = _local_tasks(local_board, items)
         except Exception:
-            continue
-    if queue:
-        repos = {}
-        for key, p in reg.projects.items():
-            if key in local:
-                continue
-            try:
-                repos[key] = config_mod.load(Path(p.path) / "room.toml", follow_host=False)["project"].get("repo")
-            except Exception:
-                continue
-        if not reg.projects:
-            repos[host or "this project"] = cfg["project"].get("repo")
-        seen = set()
-        for key, repo in repos.items():
-            if not repo or repo in seen:
-                continue
-            seen.add(repo)
-            found = queue(repo)
-            for t in found if isinstance(found, list) else []:
-                waiting.append({"project": key, "number": t["number"], "title": t["title"], "due": t.get("due"),
-                                "url": t.get("url")})
+            pass
+        s = by_name.get(key)
+        local = config_mod.board_kind(own) == "local"
+        name = names.get(key)
+        runs = ledger.finished_runs(name, since, now) if key in names else []
+        if local:
+            waiting.extend({"project": key, **t} for t in tasks)
+        repo = own.get("project", {}).get("repo") if not local else None
+        if repo and queue:
+            if repo not in owner_by_repo:
+                found = queue(repo)
+                owner_by_repo[repo] = [
+                    {"number": t["number"], "title": t["title"], "due": t.get("due"),
+                     "url": t.get("url") or _source(f"#{t['number']}", repo)["url"]}
+                    for t in found if isinstance(found, list)]
+                waiting.extend({"project": key, **t} for t in owner_by_repo[repo])
+            tasks = owner_by_repo[repo]
+        summary = (_project(ledger, name, now, s, allowed.get(key, True), win, slack, local) if key in names
+                   else {"status": {"text": "run status unavailable"}, "breakers": []})
+        sections.append({"name": key, **summary,
+                         "unread": _unread(ledger, reg, key, now),
+                         **(_trail(reg, key, now, trail) if trail else {}),
+                         **_activity(runs, own or {"project": {}}, items, tasks, activity, since, now)})
+    if not reg.projects and queue and (repo := cfg["project"].get("repo")):
+        found = queue(repo)
+        if isinstance(found, list):
+            waiting.extend({"project": host or "this project", **t} for t in found)
     try:
         routes = ledger.routes(30)
     except Exception:
@@ -241,4 +315,5 @@ def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts:
         layer = {"error": str(e)}
     return {"now": now, "routes": routes, "layer": layer, "weekly_activity": _weekly_activity(ledger, cfg, reg, names, now), "limits": limits.in_force(ledger.path.parent),
             "week": week, "gate": gate, "pie": pie_verdict, "rows": rows, "waiting": waiting,
-            "projects": sections, "registered": bool(reg.projects), "error": error}
+            "projects": sections, "registered": bool(reg.projects), "error": error,
+            "activity_since": since, "last_opened_known": known_open}
