@@ -217,6 +217,61 @@ class WithLedger(unittest.TestCase):
     def tearDown(self):
         self.ledger.close(); self.tmp.cleanup()
 
+    def dispatch_project_job_pass(self, settings, age_hours, role, slot=1, director=False):
+        root = Path(self.tmp.name) / "project"
+        marker = root / "data" / "refresh.lock"
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+        stamp = time.time() - age_hours * 3600
+        os.utime(marker, (stamp, stamp))
+        room_toml = root / "room.toml"
+        room_toml.write_text(settings, encoding="utf-8")
+        cfg = config.merge(cfg_with(root), {"dispatch": config.load(room_toml)["dispatch"]})
+        cfg["parallel"]["min_ready"] = 1
+        issues = [issue(1, ["status:ready", "role:builder"])]
+        pr = {"number": 7, "headRefName": "i2-work"}
+        board = FakeBoard(issues, prs=[pr] if role == "reviewer" else [], details={7: pr})
+        messages = []
+        d = dispatch.Dispatcher(cfg, self.ledger, board=board, log=messages.append, slot=slot)
+        allowed = {"claude": gate.Verdict(True, "ok", {"weekly_pace": 50, "weekly_used": 1})}
+        with mock.patch.object(d, "refresh_readings"), mock.patch.object(d, "allowed", return_value=allowed), \
+                mock.patch.object(d, "locked_housekeeping", return_value=["housekeeping ran"]), \
+                mock.patch.object(d, "director_trigger", return_value="director is due" if director else None), \
+                mock.patch.object(d, "run_job", return_value={}) as launch:
+            report = d.run_once()
+        return report, launch.call_args.args[0].role if launch.called else None, messages
+
+    def test_project_job_holds_builds_and_reviews_in_all_slots(self):
+        settings = '[dispatch]\nhold_while = ["missing.lock", "data/refresh.lock"]\n'
+        self.ledger.start_run("t", "#99", "builder", "claude")
+        for slot in (1, 2):
+            for role in ("builder", "reviewer"):
+                with self.subTest(slot=slot, role=role):
+                    report, launched, messages = self.dispatch_project_job_pass(settings, 5, role, slot=slot)
+                    self.assertIsNone(launched)
+                    self.assertIsNone(report["job"])
+                    self.assertIn("   held: data/refresh.lock exists, the project's own job is running", messages)
+
+    def test_stale_project_job_marker_and_unconfigured_marker_leave_dispatch_unchanged(self):
+        self.ledger.start_run("t", "#99", "builder", "claude")
+        for settings, age in (
+            ('[dispatch]\nhold_while = ["data/refresh.lock"]\n', 7),
+            ('[dispatch]\nhold_while = ["data/refresh.lock"]\nhold_while_max_hours = 2\n', 3),
+            ("", 0),
+        ):
+            for slot in (1, 2):
+                for role in ("builder", "reviewer"):
+                    with self.subTest(settings=settings, slot=slot, role=role):
+                        _, launched, messages = self.dispatch_project_job_pass(settings, age, role, slot=slot)
+                        self.assertEqual(launched, role)
+                        self.assertFalse(any("held:" in line for line in messages))
+
+    def test_project_job_does_not_hold_director_or_housekeeping(self):
+        settings = '[dispatch]\nhold_while = ["data/refresh.lock"]\n'
+        report, launched, _ = self.dispatch_project_job_pass(settings, 0, "reviewer", director=True)
+        self.assertEqual(launched, "director")
+        self.assertEqual(report["housekeeping"], ["housekeeping ran"])
+
     def test_progress_guarantee(self):
         now = time.time()
         run = self.ledger.start_run("t", "#1", "builder", "claude", now=now - 7 * 3600)
