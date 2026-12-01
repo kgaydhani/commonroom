@@ -328,6 +328,12 @@ class Ledger:
             result.append(row)
         return result
 
+    def finished_runs(self, project: str | None, since: float, until: float) -> list[dict]:
+        """Completed runs in the time window, including runs that started before it."""
+        rows = self.db.execute("SELECT * FROM runs WHERE project IS ? AND ended_at>? AND ended_at<=? "
+                               "ORDER BY ended_at DESC", (project, since, until))
+        return [{**r, "outputs": json.loads(r["outputs"] or "[]")} for r in rows]
+
     def record_claims(self, run_id: str, checked: int, unverified: list[str]):
         """How many of a run's ACTIONS claims were checked against GitHub, and the ones that didn't check out."""
         with self.db:

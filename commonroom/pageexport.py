@@ -32,11 +32,11 @@ def build(data: dict, now: float) -> str:
     return html.replace("</script>", run + "</script>", 1)
 
 
-def export(cfg: dict, folder: Path, now: float | None = None) -> list[Path]:
+def export(cfg: dict, folder: Path, now: float | None = None, *, last_opened: float | None = None) -> list[Path]:
     """Write `index.html` and `robots.txt` into `folder` (made if missing); return the paths written."""
     now = time.time() if now is None else now
     folder.mkdir(parents=True, exist_ok=True)
-    files = {"index.html": build(dashboard.page_data(cfg), now), "robots.txt": ROBOTS}
+    files = {"index.html": build(dashboard.page_data(cfg, now=now, last_opened=last_opened), now), "robots.txt": ROBOTS}
     out = []
     for name, text in files.items():
         path = folder / name
