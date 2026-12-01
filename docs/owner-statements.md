@@ -192,6 +192,32 @@ How he said to treat these, after a session turned the last one into new wording
 
 > i think that should just be something on the common room todo list, u dont need to see to that personally, in my head u are my director, and maybe its worth u discussing with common room about this, but already right now i love the idea of being able to use u as essentially a messaaging service, who has the authority and ability to talk to every singleongoing or open session or do quick tasks or delegate or create new sessions, right now you are my window into common room, so yes its very important that this thing is filled in for sure, but whether its the right way of going about it, i dont know, i dont know why its capped at 60 lines for example. i dont know how these briefs for new sessions work. if it was up to me when we start a new session we get all the benefits of low context whilst also getting all the benefits of every single important thing ive said in the entire conversation is kept word for word, and maybe both of those pros coexisting is impossible, but that is the goal, and thats what we need researching. and maybe anthropics own conversation compacting is way better than we could do and we should just rely on that, or maybe theres research already been done on this. and mayeb we just need to be flexible, all i know is that after we do some research its gonna be way better than me blind guessing. also i have discussed with prev chats, espescially the main common room one about how i dont like hard rules and the whole point of having intelligence is that we dont need to rely on hard coded rules that dont make sense, this is th ekinda thing that i woud have hoped thaat that chat would inform everything
 
+## The idea loop
+
+25 Nov 2026, from the owner's statements and his session's account of the follow-up in #637.
+
+> a conversation like this is really useful for me, we started with like an idea/seedling, we explored it to many limits and feasibility, and we ultimately concluded that its probably less feasible then we original imagined and theres a bit of a blocker which needs moving. that doesnt mean, that we havent gained anything from this conversation, ie we have got lots of takeaways for [another project], as well as helped me understand different angles for future ideas. and therefore while the idea [...] may be now a dead end (or too much effort to want to all in on), we still explored it, have routes that could work that we could bolt on to other ideas, useful research dne that may blt on to other ideas, even if this one doesnt. What i want from common room is this loop on repeat, and when ideas get sufficiently far without blockers they should be trialled, and pushed further and depending on how far these ideas get i should have the opportunity to say, actually this isnt much of a blocker, we can get around this or whatever. and yeh maybe 90% of ideas wont help much, they wont inform another project or some may  not teach us much, but it would be a cool loop that is constantly running and potentially gets ckiser ad closer to feasibility and profitabikity every time it runs.
+
+Repeat the loop, carry forward what it learns and trial ideas that get far enough without blockers.
+
+> and just so ur aware, even this is an idea that should be improved upon and trialled and made better an overwritten, im just prompting u for how i want ot actually have a way for common room to make us money
+
+Try and improve the loop itself.
+
+> the reason ive decided that that blocker is even a blocker in the first place is only because it seems like a lot of effort to get around and not worth all the effort, but if it could be worth the effort then id be open to switching my opinion and exploring further, all ideas should be like that where its about judging when to keep pushing through and when to stop and try something new
+
+Revisit a blocker when the likely payoff could justify the effort.
+
+> why: 'from things you already own', i want it to not have limits or try stuff ive already tried only, i mean it can, but i dont want it to be limited.
+
+Ideas can come from anywhere, with no list of allowed sources.
+
+His session also reported that when only he can run a probe, the room should find and check the channel and draft the text so he only has to send it.
+
+> big thing, though u obvs brough back this research, but if i hadnt responded its important to me that u would have acted on it either way and chosen the best path forward with or without my opinion
+
+Act on research even without a reply. A verdict of trial starts the trial unless it needs money, an account or going public.
+
 ## His suggestions about how
 
 These are his guesses at mechanisms. He said how to treat them:
