@@ -2,6 +2,7 @@
 `owner_floor_weekly` (commonroom#241). Every test uses a Ledger and a registry in a temporary room home through
 COMMONROOM_HOME, never ~/.commonroom, and an empty transcripts folder."""
 import os
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -27,7 +28,7 @@ class Reserve(unittest.TestCase):
         self.assertEqual((policy.DEFAULTS["owner_floor_weekly"], policy.BOUNDS["owner_floor_weekly"]), (5, (1, 50)))
         self.assertIn("owner_floor_weekly", policy.GLOBAL_ONLY)
         with tempfile.TemporaryDirectory() as tmp:
-            table = "".join(f"{k} = {v}\n" for k, v in policy.DEFAULTS.items() if k != "owner_floor_weekly")
+            table = "".join(f"{k} = {json.dumps(v)}\n" for k, v in policy.DEFAULTS.items() if k != "owner_floor_weekly")
             path = Path(tmp) / "policy.toml"
             path.write_text(table + "owner_floor_weekly = { value = 0, min = 1, max = 50 }\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "owner_floor_weekly must be a whole number between 1 and 50"):
