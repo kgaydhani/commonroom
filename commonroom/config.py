@@ -41,6 +41,7 @@ DEFAULTS = {
     # `test` is the project's test command. `ci = false` declares the repo has no GitHub CI: housekeeping then merges on
     # a reviewer's approval that states a passing run of `test` on the PR head (dispatch.tested_on_head).
     "checks": {},
+    "dispatch": {"hold_while": [], "hold_while_max_hours": 6},
     # `background = [<role>, ...]` lists on-demand roles whose `role:<name>` issues run only in spare allowance, after
     # builds, reviews and research: the gate passes, pace headroom is at least `[parallel] min_pace_headroom`, the owner
     # is away, and no other autonomous run on the provider is running. `background_window = "HH:MM-HH:MM"` (local time,
