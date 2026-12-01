@@ -9,6 +9,7 @@ body{margin:0;overflow-wrap:anywhere;font:16px/1.4 system-ui,sans-serif;color:#2
 main{box-sizing:border-box;max-width:46rem;margin:0 auto;padding:1rem}
 h1{font-size:1.2rem;margin:0 0 .5rem}
 h2{font-size:1rem;margin:1.5rem 0 .4rem;border-bottom:1px solid #ccc}
+h3{font-size:1rem;margin:.6rem 0 .2rem}
 p{margin:.3rem 0}
 .dim{color:#666}
 .bad{color:#a00;font-weight:600}
@@ -45,6 +46,7 @@ th:first-child{text-align:left}
 <h2>The layer today</h2>
 <div id="layer"></div>
 <h2>Projects</h2>
+<p id="activity-since" class="dim"></p>
 <div id="projects"></div>
 <p class="dim">est. = an estimate: the weekly meter covers the whole plan, so each part is inferred.</p>
 </main>
@@ -77,6 +79,35 @@ function renderWeeklyActivity(weeks) {
     for (const n of [w.corrections, w.undone_routes, w.landings]) el("td", n ?? "Unavailable", null, row);
   }
   el("p", "Correction notes and landings cover the projects on this dashboard. Correction notes are inbox files marked correction, counted by note date. Landings come from ledger merge runs and local role runs that closed an item, counted by run start. Routes undone cover the whole room ledger, counted when marked undone.", "dim", parent);
+}
+
+function renderProjectActivity(project, parent) {
+  const targets = new Map();
+  for (const [key, label] of [["landed", "Landed and closed"], ["owner_tasks", "Waiting on you"],
+                              ["decisions", "Director decisions"], ["failed", "Failed runs"]]) {
+    if (!project[key]?.length) continue;
+    el("h3", label, null, parent);
+    const list = el("ul", null, null, parent);
+    for (const item of project[key]) {
+      const row = el("li", null, null, list);
+      const text = (item.at == null ? "" : when(item.at) + " · ") + item.text;
+      if (/^https:\/\//.test(item.url || "")) el("a", text, null, row).href = item.url;
+      else if ((project.local_items || []).some(i => i.number === item.number)) {
+        const id = "item-" + encodeURIComponent(project.name) + "-" + item.number;
+        const link = el("a", text, null, row);
+        link.href = "#" + encodeURIComponent(id);
+        link.onclick = () => { targets.get(item.number).open = true; };
+      } else row.textContent = text;
+    }
+  }
+  for (const item of project.local_items || []) {
+    const detail = el("details", null, null, parent);
+    detail.id = "item-" + encodeURIComponent(project.name) + "-" + item.number;
+    el("summary", `#${item.number} ${item.title}`, null, detail);
+    if (item.body) el("p", item.body, null, detail).style.whiteSpace = "pre-wrap";
+    targets.set(item.number, detail);
+  }
+  if (project.activity_error) el("p", project.activity_error, "bad", parent);
 }
 
 function render(d) {
@@ -165,10 +196,14 @@ function render(d) {
 
   const pj = $("projects");
   pj.textContent = "";
+  $("activity-since").textContent = !d.registered ? "" : d.last_opened_known
+    ? "Activity since the last export you opened, built " + when(d.activity_since) + "."
+    : "Activity from the last 24 hours. Open owner tasks are shown regardless of age.";
   for (const p of d.projects) {
     const det = el("details", null, null, pj);
     el("summary", `${p.name}: ${p.status.text}${p.status.until ? " " + when(p.status.until) : ""}`, null, det);
-    el("p", p.landed_7d ? `Landed in the last 7 days: ${p.landed_7d} (latest ${p.landed_recent.join(", ")}).` : "Nothing landed in the last 7 days.", null, det);
+    if (d.registered) renderProjectActivity(p, det);
+    else el("p", p.landed_7d ? `Landed in the last 7 days: ${p.landed_7d} (latest ${p.landed_recent.join(", ")}).` : "Nothing landed in the last 7 days.", null, det);
     if (p.breakers.length) for (const b of p.breakers) el("p", `Stopped since ${when(b.since)}: ${b.words}`, "bad", det);
     else el("p", "No open breakers.", "dim", det);
     if (p.unread) el("p", p.unread.count ? `Unread notes in its inbox: ${p.unread.count}, the oldest ${when(p.unread.oldest_at)}.` : "No unread notes in its inbox.", p.unread.count ? "bad" : "dim", det);
