@@ -63,6 +63,13 @@ class Export(Room):
         self.assertIn("Built ", html)
         self.assertEqual(len(re.findall(r"<script>", html)), 1)
 
+    def test_export_passes_the_previous_opened_snapshot_time(self):
+        prior = self.now - 2 * 86400
+        with mock.patch.object(dashboard, "page_data", return_value={}) as fetch:
+            cfg = self.cfg()
+            pageexport.export(cfg, self.out, now=self.now, last_opened=prior)
+        fetch.assert_called_once_with(cfg, now=self.now, last_opened=prior)
+
     def test_data_cannot_close_the_script(self):
         html = pageexport.build({"x": "</script><b>"}, 1.0)
         self.assertNotIn("</script><b>", html)

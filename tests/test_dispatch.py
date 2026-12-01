@@ -3660,6 +3660,37 @@ class IncompleteReview(unittest.TestCase):
         self.assertNotIn("INCOMPLETE", d.prompt(job, None))
 
 
+class GitCredential(unittest.TestCase):
+    ok = mock.Mock(returncode=0, stderr="", stdout="")
+
+    def ran(self, args, gh="C:/bin/gh.exe"):
+        with mock.patch.object(dispatch.shutil, "which", return_value=gh), \
+                mock.patch.object(dispatch.subprocess, "run", return_value=self.ok) as run:
+            dispatch.git(args, Path("."))
+        return run.call_args.args[0]
+
+    def test_a_push_authenticates_through_gh_and_resets_the_other_helpers(self):
+        self.assertEqual(self.ran(["push", "-q", "origin", "topic"]),
+                         ["git", "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+                          "push", "-q", "origin", "topic"])
+        for verb in ("fetch", "clone", "ls-remote"):
+            self.assertEqual(self.ran([verb, "origin"])[1:5], dispatch.GH_CREDENTIAL)
+
+    def test_local_commands_and_a_machine_without_gh_run_as_before(self):
+        self.assertEqual(self.ran(["merge", "--no-edit", "origin/main"]), ["git", "merge", "--no-edit", "origin/main"])
+        self.assertEqual(self.ran(["push", "origin", "topic"], gh=None), ["git", "push", "origin", "topic"])
+
+    def test_a_refused_push_names_the_plain_git_command(self):
+        refused = mock.Mock(returncode=128, stdout="",
+                            stderr="remote: Permission to o/r.git denied to someone.\nfatal: unable to access")
+        with mock.patch.object(dispatch.shutil, "which", return_value="gh"), \
+                mock.patch.object(dispatch.subprocess, "run", return_value=refused), \
+                mock.patch.object(dispatch.time, "sleep"):
+            with self.assertRaises(RuntimeError) as caught:
+                dispatch.git(["push", "-q", "-u", "origin", "topic"], Path("."))
+        self.assertTrue(str(caught.exception).startswith("git push -q -u origin topic: remote: Permission"))
+
+
 class GitRetries(unittest.TestCase):
     def test_a_folder_that_is_not_a_repository_fails_without_sleeping(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(dispatch.time, "sleep") as sleep:

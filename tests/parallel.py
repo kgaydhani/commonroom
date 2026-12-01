@@ -24,26 +24,45 @@ RAN = re.compile(r"^Ran (\d+) tests? in", re.M)
 COUNTS = re.compile(r"^FAILED \((.*)\)\s*$", re.M)
 
 
-def _source_sizes(path: Path) -> tuple[int, dict[str, int]]:
+DEFAULT_MAX_CLASS_TESTS = 20
+
+
+def _source_sizes(path: Path) -> tuple[int, dict[str, int], dict[tuple[str, str], int]]:
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return 0, {}
+        return 0, {}, {}
     size = len(source.splitlines())
     try:
         tree = ast.parse(source)
     except SyntaxError:
-        return size, {}
-    return size, {
-        node.name: node.end_lineno - node.lineno + 1
-        for node in tree.body if isinstance(node, ast.ClassDef)
+        return size, {}, {}
+    classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+    methods = {
+        (cls.name, fn.name): fn.end_lineno - fn.lineno + 1
+        for cls in classes for fn in cls.body
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
+    return size, {c.name: c.end_lineno - c.lineno + 1 for c in classes}, methods
+
+
+def split_methods(sizes: dict[str, int], max_tests: int) -> list[list[str]]:
+    """Batches of test method names, balanced by source lines (largest first)."""
+    count = -(-len(sizes) // max(1, max_tests))
+    batches = [[] for _ in range(count)]
+    loads = [0] * count
+    for name in sorted(sizes, key=lambda n: (-sizes[n], n)):
+        i = loads.index(min(loads))
+        batches[i].append(name)
+        loads[i] += sizes[name]
+    return [sorted(b) for b in batches]
 
 
 class PlanningLoader(unittest.TestLoader):
     def __init__(self):
         super().__init__()
         self.classes = {}
+        self.modules = {}
 
     def loadTestsFromModule(self, module, *, pattern=None):
         suite = super().loadTestsFromModule(module, pattern=pattern)
@@ -57,24 +76,38 @@ class PlanningLoader(unittest.TestLoader):
                         and value not in (unittest.TestCase, unittest.FunctionTestCase)):
                     names.append(name)
             self.classes[Path(module.__file__).resolve()] = names
+            self.modules[Path(module.__file__).resolve()] = module
         return suite
 
 
-def _discover_units(start: Path) -> tuple[list, int]:
+def _discover_units(start: Path, max_class_tests: int = DEFAULT_MAX_CLASS_TESTS) -> tuple[list, int]:
     loader = PlanningLoader()
     suite = loader.discover(str(start))
     count = suite.countTestCases()
     if any(p.is_dir() and (p / "__init__.py").is_file() for p in start.iterdir()):
         # Package discovery can include hooks and tests under nested paths.
-        return [(None, None, 0)], count
+        return [(None, None, 0, None)], count
     units = []
     for path in start.glob("test_*.py"):
-        size, class_sizes = _source_sizes(path)
+        size, class_sizes, method_sizes = _source_sizes(path)
         classes = loader.classes.get(path.resolve(), [])
-        if len(classes) > 1:
-            units.extend((path.name, name, class_sizes.get(name, 1)) for name in classes)
+        module = loader.modules.get(path.resolve())
+        big = module is not None and any(
+            len(loader.getTestCaseNames(getattr(module, n))) > max_class_tests
+            for n in classes)
+        if len(classes) > 1 or big:
+            for name in classes:
+                cls = getattr(loader.modules[path.resolve()], name)
+                tests = loader.getTestCaseNames(cls)
+                if len(tests) > max_class_tests:
+                    sizes = {t: method_sizes.get((name, t), 1) for t in tests}
+                    for batch in split_methods(sizes, max_class_tests):
+                        units.append((path.name, name,
+                                      sum(sizes[t] for t in batch), batch))
+                else:
+                    units.append((path.name, name, class_sizes.get(name, 1), None))
         else:
-            units.append((path.name, None, size))
+            units.append((path.name, None, size, None))
     units.sort(key=lambda unit: (-unit[2], unit[0], unit[1] or ""))
     return units, count
 
@@ -88,10 +121,11 @@ def _python_env(*paths: Path) -> dict:
     return env
 
 
-def plan_units(start: Path) -> tuple[list, int]:
+def plan_units(start: Path, max_class_tests: int = DEFAULT_MAX_CLASS_TESTS) -> tuple[list, int]:
     # Keep discovery imports and any module globals out of the runner process.
     result = subprocess.run(
-        [sys.executable, str(Path(__file__).resolve()), "--plan", str(start)],
+        [sys.executable, str(Path(__file__).resolve()), "--plan", str(start),
+         "--max-class-tests", str(max_class_tests)],
         env=_python_env(Path.cwd()), capture_output=True,
         encoding="utf-8", errors="replace", check=True,
     )
@@ -99,10 +133,13 @@ def plan_units(start: Path) -> tuple[list, int]:
     return [tuple(unit) for unit in units], count
 
 
-def run_module(start: Path, name: str, cwd: Path, cls: str = None) -> dict:
+def run_module(start: Path, name: str, cwd: Path, cls: str = None,
+               methods: list = None) -> dict:
     env = None
     if cls:
         cmd = [sys.executable, "-P", "-m", "unittest", f"{name[:-3]}.{cls}"]
+        if methods:
+            cmd = cmd[:-1] + [f"{name[:-3]}.{cls}.{m}" for m in methods]
         env = _python_env(start, cwd)
     else:
         cmd = [sys.executable, "-m", "unittest", "discover", "-s", str(start)]
@@ -137,18 +174,20 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--jobs", type=int, default=min(os.cpu_count() or 1, 8))
     ap.add_argument("--start", default=str(Path(__file__).resolve().parent))
+    ap.add_argument("--max-class-tests", type=int, default=DEFAULT_MAX_CLASS_TESTS,
+                    help="classes with more test methods run as several processes")
     ap.add_argument("--plan", type=Path, help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
     if args.plan is not None:
         with contextlib.redirect_stdout(sys.stderr):
-            units, count = _discover_units(args.plan.resolve())
+            units, count = _discover_units(args.plan.resolve(), args.max_class_tests)
         print(json.dumps((units, count)))
         return 0
     start = Path(args.start).resolve()
     cwd = Path.cwd()
     t0 = time.perf_counter()
     try:
-        units, _ = plan_units(start)
+        units, _ = plan_units(start, args.max_class_tests)
     except subprocess.CalledProcessError as exc:
         print(exc.stderr, file=sys.stderr, end="")
         print("Test discovery failed.", file=sys.stderr)
@@ -157,7 +196,7 @@ def main(argv=None) -> int:
         print(f"no test modules found in {start}", file=sys.stderr)
         return 1
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
-        results = list(ex.map(lambda u: run_module(start, u[0], cwd, u[1]), units))
+        results = list(ex.map(lambda u: run_module(start, u[0], cwd, u[1], u[3] if len(u) > 3 else None), units))
     elapsed = time.perf_counter() - t0
     ran = fails = errs = 0
     for r in results:

@@ -385,11 +385,23 @@ def git_env(cwd) -> dict:
     return {**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(cwd).resolve().parent)}
 
 
+GH_CREDENTIAL = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
+
+
+def git_command(args: list[str]) -> list[str]:
+    """Network calls authenticate as the account `gh` acts as, the one every board call uses. The system helper can
+    answer for github.com with another account signed in on the same PC, and then every push is refused (commonroom#741).
+    The other helpers are reset for this call only, so the room's token is never stored in the owner's own helper."""
+    if args and args[0] in NETWORK_GIT and shutil.which("gh"):
+        return ["git", *GH_CREDENTIAL, *args]
+    return ["git", *args]
+
+
 def git(args: list[str], cwd: Path) -> str:
     # GitHub has transient failures (e.g. "remote: error: unable to write file ... index-pack failed"): retry network ops.
     tries = 3 if args and args[0] in NETWORK_GIT else 1
     for attempt in range(tries):
-        done = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=git_env(cwd))
+        done = subprocess.run(git_command(args), cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=git_env(cwd))
         if done.returncode == 0 or any(s in done.stderr for s in GIT_REJECTED):
             break
         if attempt < tries - 1:

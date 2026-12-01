@@ -669,16 +669,16 @@ class ColdReturn(Hook):
 
     NOW = 1_800_000_000.0
 
-    def transcript(self, minutes_ago, context, name="t.jsonl"):
+    def transcript(self, minutes_ago, context, name="t.jsonl", first_context=50000):
         """A fixture transcript whose last assistant turn is `minutes_ago` old with `context` tokens in context."""
         def line(ago, ctx):
             at = datetime.fromtimestamp(self.NOW - ago * 60, timezone.utc).isoformat()
             return json.dumps({"type": "assistant", "timestamp": at, "sessionId": "s1", "cwd": str(self.alpha),
                                "message": {"id": f"m{ago}", "model": "m", "content": [{"type": "text", "text": "SECRET"}],
                                            "usage": {"input_tokens": 1, "output_tokens": 5,
-                                                     "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx}}})
+                                                     "cache_creation_input_tokens": 0, "cache_read_input_tokens": ctx - 1}}})
         path = self.tmp / name
-        path.write_text(json.dumps({"type": "user"}) + "\n" + line(minutes_ago + 5, 10) + "\n"
+        path.write_text(json.dumps({"type": "user"}) + "\n" + line(minutes_ago + 5, first_context) + "\n"
                         + line(minutes_ago, context) + "\n", encoding="utf-8")
         return path
 
@@ -726,9 +726,38 @@ class ColdReturn(Hook):
         self.assertEqual(sorted(out["hookSpecificOutput"]), ["additionalContext", "hookEventName"])
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
         text = out["hookSpecificOutput"]["additionalContext"]
-        for part in ("90 minutes", "300k", "handoffs/20260101-000000-000000-s0.md", "fresh session"):
+        for part in ("90 minutes", "rewrites 300k tokens", "40 warm turns", "Fresh session context is 50k tokens",
+                     "handoffs/20260101-000000-000000-s0.md", "fresh session"):
             self.assertIn(part, text)
         self.assertNotIn("SECRET", text)
+
+    def test_cold_return_threshold_uses_the_sessions_first_turn(self):
+        self.register()
+        for fresh, last, speaks in ((50000, 160000, True), (50000, 150000, False), (50000, 140000, False),
+                                   (30000, 100000, True), (60000, 160000, False)):
+            with self.subTest(fresh=fresh, last=last):
+                self.assertEqual(bool(self.prompt(self.transcript(61, last, first_context=fresh))), speaks)
+        self.assertEqual(self.prompt(self.transcript(60, 160000)), "")
+
+    def test_an_unreadable_first_turn_uses_the_fixed_threshold(self):
+        self.register()
+        for unreadable in (b'{"type":"assistant","message":{}}', b'{"type":"assistant",'):
+            for last in (150000, 160000):
+                with self.subTest(unreadable=unreadable, last=last):
+                    path = self.transcript(61, last, first_context=60000)
+                    path.write_bytes(unreadable + b"\n" + path.read_bytes())
+                    out = self.prompt(path)
+                    if last == 150000:
+                        self.assertEqual(out, "")
+                    else:
+                        self.assertIn("Fresh session context is unknown", out)
+
+    def test_first_turn_search_stops_at_the_head_limit(self):
+        self.register()
+        path = self.transcript(61, 140000, first_context=30000)
+        path.write_bytes(b"x" * hook.FIRST_TURN_HEAD + b"\n" + path.read_bytes())
+        self.assertIsNone(hook.first_turn_context(path))
+        self.assertEqual(self.prompt(path), "")
 
     def test_with_no_brief_it_names_the_handoff_command(self):
         self.register()
@@ -773,7 +802,7 @@ class ColdReturn(Hook):
         path = self.transcript(90, 300000)
         last = len(path.read_bytes().rstrip(b"\n").split(b"\n")[-1])
         path.write_bytes(b"x" * 2000 + b"\n" + path.read_bytes())
-        self.assertEqual(hook.last_turn(path, last + 1)[1], 300001)
+        self.assertEqual(hook.last_turn(path, last + 1)[1], 300000)
         self.assertIsNone(hook.last_turn(path, last // 2))
         self.assertIsNone(hook.last_turn(path, 5))
 
@@ -800,7 +829,7 @@ class ColdReturn(Hook):
                   "payload": {"id": "x", "cwd": "/nowhere", "cli_version": "0.167.0-alpha.4.1"}},
                  {"timestamp": stamp(minutes_ago + 8), "type": "response_item",
                   "payload": {"type": "message", "content": [{"text": "SECRET"}]}},
-                 count(minutes_ago + 5, 10), count(minutes_ago, context), *extra]
+                 count(minutes_ago + 5, 50000), count(minutes_ago, context), *extra]
         path = self.tmp / name
         path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
         return path
