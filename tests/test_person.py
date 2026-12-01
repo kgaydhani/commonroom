@@ -1,4 +1,4 @@
-"""The owner's person file (commonroom#573): one dated line per fact, capped in code, no secrets. Everything is built
+"""The owner's person file (commonroom#573): one dated line per fact, with advisory size targets, no secrets. Everything is built
 in a temporary room home; nothing reads the owner's real one."""
 import contextlib
 import io
@@ -22,7 +22,7 @@ class PersonFile(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_the_limits_come_from_the_policy_table(self):
+    def test_the_targets_come_from_the_policy_table(self):
         self.assertEqual((person.MAX_LINES, person.MAX_TOKENS), (60, 800))
         self.assertEqual((policy.DEFAULTS["person_max_lines"], policy.DEFAULTS["person_max_tokens"]), (60, 800))
 
@@ -36,28 +36,6 @@ class PersonFile(unittest.TestCase):
     def test_today_is_used_when_no_date_is_given(self):
         person.add("a fact", self.home)
         self.assertTrue(person.load(self.home)[0].startswith(date.today().isoformat() + " "))
-
-    def test_the_line_cap_refuses_and_lists_the_oldest_lines(self):
-        for i in range(person.MAX_LINES):
-            person.add(f"fact {i}", self.home, DAY)
-        with self.assertRaises(person.PersonError) as caught:
-            person.add("one too many", self.home, DAY)
-        self.assertIn("2026-11-24 fact 0", str(caught.exception))
-        self.assertIn("2026-11-24 fact 4", str(caught.exception))
-        self.assertNotIn("fact 5", str(caught.exception))
-        self.assertEqual(len(person.load(self.home)), person.MAX_LINES)
-        person.remove(1, self.home)
-        person.add("fits now", self.home, DAY)
-
-    def test_the_token_cap_refuses(self):
-        word = "word " * 30
-        added = 0
-        with self.assertRaisesRegex(person.PersonError, "about .* tokens of 800"):
-            for _ in range(person.MAX_LINES):
-                person.add(word, self.home, DAY)
-                added += 1
-        self.assertLess(added, person.MAX_LINES)
-        self.assertLessEqual(person.tokens(person.load(self.home)), person.MAX_TOKENS)
 
     def test_tokens_are_characters_over_four_rounded_up(self):
         self.assertEqual(person.tokens(["abc"]), 1)      # 4 characters with the newline
@@ -93,7 +71,7 @@ class PersonFile(unittest.TestCase):
 
 
 class RoomWide(unittest.TestCase):
-    def test_a_project_cannot_set_the_caps_and_others_are_unchanged(self):
+    def test_a_project_cannot_set_the_targets_and_others_are_unchanged(self):
         for name in ("person_max_lines", "person_max_tokens"):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, "room-wide only"):
                 policy.overrides({"policy": {name: 99}})
@@ -108,10 +86,33 @@ class Command(unittest.TestCase):
             code = cli.main(["person", *argv])
         return code, out.getvalue()
 
+    def test_add_reports_size_cost_and_each_exceeded_target(self):
+        short = "2026-11-24 fact"
+        long = "2026-11-24 " + "word " * 637 + "end"
+        for existing, expected in (
+            ([short] * 60, ("61 lines", "244 estimated tokens", "$0.0000488", "1 over the target of 60")),
+            ([long], ("2 lines", "804 estimated tokens", "$0.0001608", "4 over the target of 800")),
+        ):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.dict(os.environ, {"COMMONROOM_HOME": tmp}):
+                home = Path(tmp)
+                person.save(existing, home)
+                code, output = self.run_room("add", "fact")
+                self.assertEqual(code, 0)
+                self.assertEqual(person.load(home)[:-1], existing)
+                self.assertTrue(person.load(home)[-1].endswith(" fact"))
+                self.assertIn("per request from cache", output)
+                for part in expected:
+                    self.assertIn(part, output)
+
     def test_show_add_and_remove_in_a_scratch_home(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"COMMONROOM_HOME": tmp}):
             self.assertEqual(self.run_room()[0], 0)
-            self.assertEqual(self.run_room("add", "Likes tea")[0], 0)
+            code, output = self.run_room("add", "Likes tea")
+            self.assertEqual(code, 0)
+            self.assertEqual(len(output.splitlines()), 1)
+            self.assertIn("1 line, 6 estimated tokens", output)
+            self.assertNotIn("over the target", output)
             code, text = self.run_room()
             self.assertEqual(code, 0)
             self.assertIn(f"1. {date.today().isoformat()} Likes tea", text)
@@ -159,7 +160,7 @@ class FromNote(unittest.TestCase):
         note.write_text(f"---\nfrom: owner\nkind: {kind}\nat: 2026-11-20T10:00:00\n---\n{body}\n", encoding="utf-8")
         return note
 
-    def test_a_correction_note_becomes_a_dated_line_through_the_cap(self):
+    def test_a_correction_note_becomes_a_dated_line(self):
         with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as proj, \
                 mock.patch.dict(os.environ, {"COMMONROOM_HOME": tmp}):
             note = self.make(proj, "correction")
@@ -167,6 +168,7 @@ class FromNote(unittest.TestCase):
             with contextlib.redirect_stdout(out):
                 code = cli.main(["person", "from-note", str(note)])
             self.assertEqual(code, 0)
+            self.assertIn("1 line, 8 estimated tokens", out.getvalue())
             self.assertEqual(person.load(Path(tmp)), ["2026-11-20 Keep replies short."])
 
     def test_other_kinds_and_secrets_are_refused(self):

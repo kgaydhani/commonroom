@@ -107,7 +107,7 @@ Four things, and no more: start a session in a folder with a brief; accept added
 
 1. **Install.** One command installs the plugin at user scope for Claude Code and the hooks for Codex, registers the beat, and removes machine-specific paths. `room doctor` checks all of it. Removing it is one command.
 2. **Places and their cards.** The registry accepts a folder with no `room.toml` and no share. Places are found from session records. Each place has a card: what it is for, its state, how its work has been done before, and who knows it. The hooks answer in any place.
-3. **The person file.** One capped file, loaded through the user-level instruction file of each vendor, with a command to see and edit it and a steward check for stale lines. Filling it from the scattered profiles is done once, with him.
+3. **The person file.** One file with size targets, loaded through the user-level instruction file of each vendor, with a command to see and edit it and steward checks for stale lines and exceeded size targets. Filling it from the scattered profiles is done once, with him.
 4. **Routes.** The card on request from any session; sending a question to whoever holds the knowledge and getting a short answer back; a route recorded in the ledger each time; the offer of a direct session; and the home place.
 5. **Limits.** The list, its installation as deny rules, and the guard for his own sessions and for Codex.
 6. **The glance.** The page's layer section and the corrections count.
@@ -127,7 +127,7 @@ Sharing with a second person (design-v3 slice 6) follows, on the same install.
 ## Risks
 
 - **Wrong routes nobody notices.** Met by showing every route and by never routing silently.
-- **The person file goes stale or grows.** Met by the cap and the dated lines. If it cannot be kept under the cap, that is the signal to cut it.
+- **The person file goes stale or grows.** The steward flags stale lines and reports when the file exceeds its size targets.
 - **The vendor changes underneath.** Met by using only documented surfaces: plugins, hooks, user instruction files, deny rules. No wrapped process, no private endpoint, no parsing beyond the session records already read for booking.
 - **A capable session does specialist work badly and sounds sure of it.** Without the method a place has worked out, a session will still produce something plausible. Met by sending the question to the place that owns it, and by the session saying plainly what it does not know.
 - **Research crowds out thinking.** A session nudged to look things up will steer toward what can be looked up. The brief template says what the conversation is for, and the session is told to notice when it has drifted from it.
