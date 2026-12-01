@@ -12,12 +12,15 @@ FAIL = "import unittest\nclass F(unittest.TestCase):\n    def test_broken(self):
 BADIMPORT = "import no_such_module_xyz\n"
 
 
-def run(files):
+def run(files, *, discover=False):
     with tempfile.TemporaryDirectory() as d:
         for name, body in files.items():
-            (Path(d) / name).write_text(body, encoding="utf-8", newline="\n")
-        p = subprocess.run([sys.executable, str(RUNNER), "--start", d, "--jobs", "2"],
-                           cwd=d, capture_output=True, text=True)
+            path = Path(d) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8", newline="\n")
+        args = (["-m", "unittest", "discover", "-s", d] if discover else
+                [str(RUNNER), "--start", d, "--jobs", "2"])
+        p = subprocess.run([sys.executable, *args], cwd=d, capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 
 
@@ -64,7 +67,7 @@ def plan(files):
     with tempfile.TemporaryDirectory() as d:
         for name, body in files.items():
             (Path(d) / name).write_text(body, encoding="utf-8", newline="\n")
-        return load_runner().plan_units(Path(d))
+        return load_runner().plan_units(Path(d))[0]
 
 
 class SplitTests(unittest.TestCase):
@@ -85,11 +88,26 @@ class SplitTests(unittest.TestCase):
         self.assertEqual([u[:2] for u in units if u[0] == "test_single.py"],
                          [("test_single.py", None)])
 
-    def test_unresolved_base_keeps_module_whole(self):
+    def test_import_error_keeps_module_whole(self):
         body = ("import unittest\nfrom elsewhere import Base\n"
                 "class A(unittest.TestCase):\n    def test_a(self): pass\n"
                 "class B(Base):\n    pass\n")
         self.assertEqual([u[:2] for u in plan({"test_x.py": body})], [("test_x.py", None)])
+
+    def test_imported_cases_match_discovery(self):
+        local = TWO.replace("self.fail('boom')", "pass")
+        files = {
+            "pkg/shared.py": PASS,
+            "helper.py": "from pkg.shared import T\nclass Base(T): pass\n",
+            "test_direct.py": "from pkg.shared import T, T as Alias\n" + local,
+            "test_indirect.py": "from helper import Base\n" + local,
+        }
+        serial_code, serial_out = run(files, discover=True)
+        code, out = run(files)
+        self.assertEqual(serial_code, 0, serial_out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("Ran 12 tests", serial_out)
+        self.assertIn("Ran 12 tests", out)
 
     def test_local_subclass_of_testcase_is_a_unit(self):
         body = ("import unittest\nclass Base(unittest.TestCase):\n    def test_a(self): pass\n"
