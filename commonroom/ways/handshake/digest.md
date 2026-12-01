@@ -1,6 +1,6 @@
 # {{project}}
 
-Built by the room at {{built}} from its ledger and folder.
+Built by the room at {{built}}.
 
 {{reply}}
 
