@@ -57,6 +57,8 @@ WORKER_WINDOW = 86400   # a folder a room worker ran in within the last day is a
 SENDER_CHARS = 40
 ANSWERS_PER_PROMPT = 2  # answers added to one prompt
 LINE_CHARS = 160        # the most of one line in the places list
+SESSION_ID = re.compile(r"[a-zA-Z0-9_-]+")
+DEVICE_NAME = re.compile(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9]", re.IGNORECASE)
 
 
 def _senders(notes: list[dict]) -> str:
@@ -342,6 +344,34 @@ def answers_back(data: dict) -> str:
                      for r in rows)
 
 
+def _record_words(data: dict) -> None:
+    """Append the entire prompt to its session's local record. Recording failures are silent."""
+    session, prompt = data.get("session_id"), data.get("prompt")
+    if (not policy.DEFAULTS["words_keep"] or os.environ.get("COMMONROOM_WORKER")
+            or not isinstance(prompt, str) or not prompt or not isinstance(session, str)
+            or not SESSION_ID.fullmatch(session) or DEVICE_NAME.fullmatch(session)):
+        return
+    try:
+        now = time.time()
+        cwd = data.get("cwd")
+        if isinstance(cwd, str):
+            ledger = Ledger.reader()
+            try:
+                if _in_worker_dir(cwd, now, ledger):
+                    return
+            finally:
+                if ledger is not None:
+                    ledger.close()
+        folder = places.path_file().parent / "words"
+        stamp = datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M")
+        entry = f"{stamp} {prompt}\n".encode("utf-8")
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / f"{session}.md").open("ab", buffering=0) as record:
+            record.write(entry)
+    except Exception:   # noqa: BLE001 - the hook must never fail a session
+        pass
+
+
 def prompt_context(data: dict, parts: list | None = None) -> str:
     """What the prompt hook adds: the cold-return offer, the fresh-start offer and any answers back, each failing alone.
     Each text is added to `parts` as soon as it is ready, so one that runs out of time loses only itself."""
@@ -451,7 +481,13 @@ def main(stdin=None, stdout=None, limit: float | None = None, event: str = EVENT
         try:
             data = json.loads(stdin.read() or "null")
             if isinstance(data, dict) and data.get("hook_event_name", event) == event:
-                found.append(context(data) if event == EVENT else prompt_context(data, pieces))
+                if event == PROMPT:
+                    recorder = threading.Thread(target=_record_words, args=(data,), daemon=True)
+                    recorder.start()
+                    found.append(prompt_context(data, pieces))
+                    recorder.join()  # the outer hook deadline still bounds both tasks
+                else:
+                    found.append(context(data))
         except Exception:   # noqa: BLE001 - the hook must never fail a session
             pass
 

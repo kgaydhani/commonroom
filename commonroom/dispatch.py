@@ -3802,8 +3802,10 @@ class Dispatcher:
                 self.log(f"   steward: the question check failed: {exc}")
             try:   # an unreadable person file costs only this check
                 days = self.policy_overrides.get("person_stale_days", policy_mod.DEFAULTS["person_stale_days"])
-                found += steward.stale_person_lines(person_mod.stale(
-                    person_mod.load(Path(self.ledger.path).parent), datetime.date.fromtimestamp(now), days), days)
+                lines = person_mod.load(Path(self.ledger.path).parent)
+                found += steward.person_size(lines)
+                found += steward.stale_person_lines(
+                    person_mod.stale(lines, datetime.date.fromtimestamp(now), days), days)
             except Exception as exc:
                 self.log(f"   steward: the person-file check failed: {exc}")
             try:   # an unreadable registry or inbox costs only this check, never the rest of the sweep

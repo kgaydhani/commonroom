@@ -39,6 +39,7 @@ NEW = {"prompt_max_tokens": 700, "templates_max_tokens": 3300,   # commonroom#23
        "pie_notice_margin": 1, "pie_own_active_minutes": 20,      # commonroom#243
        "cold_return_minutes": 60, "cold_return_context": 150000,   # commonroom#367
        "cold_return_fresh_starts": 3, "cold_return_write_read_ratio": 40,   # commonroom#635
+       "words_keep": True,              # commonroom#631
        "stamp_cooldown_seconds": 900,   # commonroom#434
        "handoff_offer_hours": 72,       # commonroom#384
        "unread_note_hours": 24,         # commonroom#588
@@ -96,7 +97,17 @@ class Loading(unittest.TestCase):
 
     def full(self, **change):
         values = dict(policy.DEFAULTS) | change
-        return "".join(f"{k} = {v}\n" for k, v in values.items() if v is not None)
+        return "".join(f"{k} = {str(v).lower() if isinstance(v, bool) else v}\n"
+                       for k, v in values.items() if v is not None)
+
+    def test_words_keep_is_a_room_wide_boolean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self.write(tmp, self.full(words_keep=False))
+            self.assertIs(policy.load_policy(path)["words_keep"], False)
+            with self.assertRaisesRegex(ValueError, "words_keep must be true or false"):
+                policy.load_policy(self.write(tmp, self.full(words_keep=1)))
+        with self.assertRaisesRegex(ValueError, "words_keep is room-wide only"):
+            policy.overrides({"policy": {"words_keep": False}})
 
     def test_a_missing_file_fails_naming_it(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -613,6 +613,57 @@ class MarketplaceFile(unittest.TestCase):
         self.assertTrue((ROOT / entry["source"] / ".claude-plugin" / "plugin.json").is_file())
 
 
+class Words(Hook):
+    def submit(self, **fields):
+        data = {"hook_event_name": hook.PROMPT, "session_id": "s1", "cwd": str(self.elsewhere), **fields}
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch("sys.stdin", io.StringIO(json.dumps(data))):
+            self.assertEqual(cli.main(["hook", "prompt-submit"]), 0)
+        self.assertEqual((out.getvalue(), err.getvalue()), ("", ""))
+
+    def test_words_append_in_order_and_keep_long_multiline_prompts_whole(self):
+        long_prompt = "  First line\r\n" + "é" * 5000 + "\n last line  "
+        now = datetime(2026, 1, 2, 3, 4).timestamp()
+        with mock.patch.object(hook.time, "time", return_value=now):
+            self.submit(prompt=long_prompt)
+        with mock.patch.object(hook.time, "time", return_value=now + 60):
+            self.submit(prompt="second")
+            self.submit(session_id="s2", prompt="separate")
+        folder = self.home / "words"
+        self.assertEqual((folder / "s1.md").read_bytes(),
+                         f"2026-01-02 03:04 {long_prompt}\n2026-01-02 03:05 second\n".encode())
+        self.assertEqual((folder / "s2.md").read_bytes(), b"2026-01-02 03:05 separate\n")
+
+    def test_worker_sessions_are_not_recorded(self):
+        with mock.patch.dict(os.environ, {"COMMONROOM_WORKER": "1"}):
+            self.submit(prompt="worker")
+        with contextlib.closing(Ledger()) as ledger, ledger.db:
+            ledger.db.execute("INSERT INTO runs (id, project, role, provider, started_at, status, worktree) "
+                              "VALUES ('run', 'alpha', 'builder', 'claude', ?, 'running', ?)",
+                              (time.time(), str(self.alpha)))
+        self.submit(cwd=str(self.alpha / "src"), prompt="worker without marker")
+        self.assertFalse((self.home / "words").exists())
+
+    def test_missing_or_invalid_fields_and_other_events_write_nothing(self):
+        for fields in ({}, {"prompt": 42}, {"prompt": "typed", "session_id": "../elsewhere"},
+                       {"prompt": "typed", "session_id": "NUL"},
+                       {"prompt": "typed", "hook_event_name": hook.EVENT}):
+            with self.subTest(fields=fields):
+                self.submit(**fields)
+        self.assertFalse((self.home / "words").exists())
+        self.assertFalse((self.home / "elsewhere.md").exists())
+
+    def test_recording_can_be_disabled(self):
+        with mock.patch.dict(policy.DEFAULTS, words_keep=False):
+            self.submit(prompt="disabled")
+        self.assertFalse((self.home / "words").exists())
+
+    def test_unwritable_room_home_is_silent(self):
+        self.home.write_text("file in place of room home", encoding="utf-8")
+        self.submit(prompt="typed")
+
+
 class ColdReturn(Hook):
     """commonroom#367: a UserPromptSubmit hook that, at a cold return to a large context, says what continuing costs."""
 
@@ -712,6 +763,15 @@ class ColdReturn(Hook):
         self.register()
         text = json.loads(self.prompt(self.transcript(90, 300000)))["hookSpecificOutput"]["additionalContext"]
         self.assertIn("room handoff alpha", text)
+
+    def test_a_failed_words_write_leaves_the_cold_return_output_identical(self):
+        self.register()
+        transcript = self.transcript(90, 300000)
+        with mock.patch.dict(policy.DEFAULTS, words_keep=False):
+            expected = self.prompt(transcript)
+        self.assertTrue(expected)
+        (self.home / "words").touch()
+        self.assertEqual(self.prompt(transcript), expected)
 
     def test_a_warm_return_or_a_small_context_adds_nothing(self):
         self.register()
