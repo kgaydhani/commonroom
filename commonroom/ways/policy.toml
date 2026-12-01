@@ -140,3 +140,7 @@ fresh_start_places = { value = 3, min = 1 }
 
 # Keep complete interactive prompts locally in the room home's words/ folder (commonroom#631). Room-wide only.
 words_keep = true
+
+# The most of his own words (tokens, characters / 4) given back to a session after compaction (commonroom#632); 0 gives none.
+# 20000 is the figure Codex keeps; what Claude Code passes on inline is less, and then that is the limit. Room-wide only.
+words_carry_tokens = { value = 20000, min = 0 }

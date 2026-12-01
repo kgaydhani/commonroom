@@ -1,0 +1,1 @@
+His words ({{left}} left out). All: {{path}}

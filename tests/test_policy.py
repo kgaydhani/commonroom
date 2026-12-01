@@ -40,6 +40,7 @@ NEW = {"prompt_max_tokens": 700, "templates_max_tokens": 3300,   # commonroom#23
        "cold_return_minutes": 60, "cold_return_context": 150000,   # commonroom#367
        "cold_return_fresh_starts": 3, "cold_return_write_read_ratio": 40,   # commonroom#635
        "words_keep": True,              # commonroom#631
+       "words_carry_tokens": 20000,     # commonroom#632
        "stamp_cooldown_seconds": 900,   # commonroom#434
        "handoff_offer_hours": 72,       # commonroom#384
        "unread_note_hours": 24,         # commonroom#588

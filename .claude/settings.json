@@ -27,6 +27,18 @@
           }
         ]
       }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PROJECT_DIR}/room.py", "hook", "pre-compact"],
+            "timeout": 5
+          }
+        ]
+      }
     ]
   },
   "permissions": {
