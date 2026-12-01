@@ -133,3 +133,6 @@ session_start_max_tokens = { value = 300, min = 1 }
 # the owner's sessions lived over three days, two roamed across 17 and 35 folders). Room-wide only.
 fresh_start_days = { value = 3, min = 1 }
 fresh_start_places = { value = 3, min = 1 }
+
+# Keep complete interactive prompts locally in the room home's words/ folder (commonroom#631). Room-wide only.
+words_keep = true
