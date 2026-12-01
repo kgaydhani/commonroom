@@ -43,9 +43,10 @@ class LimitsTest(unittest.TestCase):
         registry.save(registry.Registry({"orchard": registry.Project("orchard", str(project), 0)}))
         transcript = self.claude / "projects" / "orchard" / "session.jsonl"
         transcript.parent.mkdir(parents=True)
-        transcript.write_text(json.dumps({"type": "assistant", "timestamp": "2000-01-01T00:00:00+00:00",
-                              "sessionId": "scratch", "cwd": str(project),
-                              "message": {"usage": {"input_tokens": 300000}}}) + "\n", encoding="utf-8")
+        turns = [{"type": "assistant", "timestamp": "2000-01-01T00:00:00+00:00",
+                  "sessionId": "scratch", "cwd": str(project),
+                  "message": {"usage": {"input_tokens": tokens}}} for tokens in (10000, 300000)]
+        transcript.write_text("".join(json.dumps(turn) + "\n" for turn in turns), encoding="utf-8")
         with mock.patch.dict(os.environ), mock.patch.object(hook, "LIMIT", 30):
             os.environ.pop("COMMONROOM_WORKER", None)
             for command, expected in (("git push --force origin topic", 2), ("git push origin topic", 0),
