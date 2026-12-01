@@ -24,7 +24,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from commonroom import artifacts, board, config as config_mod, ledger as ledger_mod, measure, metrics, policy, progress as progress_mod, registry, steward, trials
+from commonroom import words, artifacts, board, config as config_mod, ledger as ledger_mod, measure, metrics, policy, progress as progress_mod, registry, steward, trials
 from commonroom.localboard import LocalBoard
 from commonroom.waytext import fill_way, read_way
 from commonroom.ledger import Ledger
@@ -1296,6 +1296,9 @@ def _handoff_sub(args) -> int:
         ledger.close()
     refresh(reg, p)
     print(f"{p.name}: session {_one_line(args.session)} took {path.name}")
+    carried = words.carry(_fields(path).get("from_session", ""))   # his words from the session that wrote it (#632)
+    if carried:
+        print(carried)
     return 0
 
 

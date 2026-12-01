@@ -18,7 +18,7 @@ NAMES = ("review_rounds", "incomplete_rounds", "ci_bounces", "ci_reruns", "ci_ba
          "owner_floor_weekly", "pie_notice_margin", "pie_own_active_minutes", "cold_return_minutes", "cold_return_context",
          "handoff_offer_hours", "looking_max_percent", "unread_note_hours", "person_max_lines", "person_max_tokens", "person_stale_days",
          "places_listed", "places_days", "session_start_max_tokens", "question_hours", "fresh_start_days", "fresh_start_places",
-         "words_keep")
+         "words_keep", "words_carry_tokens")
 # Name -> why no project may set it.
 GLOBAL_ONLY = {"prompt_max_tokens": "because it limits the room's own text (axiom A9)",
                "templates_max_tokens": "because it limits the room's own text (axiom A9)",
@@ -44,6 +44,7 @@ GLOBAL_ONLY = {"prompt_max_tokens": "because it limits the room's own text (axio
                "fresh_start_days": "because it shapes the owner's own sessions alike in every project (commonroom#580)",
                "fresh_start_places": "because it shapes the owner's own sessions alike in every project (commonroom#580)",
                "words_keep": "because it controls the owner's prompt record across projects (commonroom#631)",
+               "words_carry_tokens": "because it shapes the owner's own sessions alike in every project (commonroom#632)",
                "question_hours": "because the asking session's command sets it, not a project (commonroom#577)",
                "session_start_max_tokens": "because it limits the room's own text (axiom A9, commonroom#578)"}
 

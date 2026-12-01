@@ -483,8 +483,8 @@ class Beside(Hook):
         self.assertEqual(json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
                          ["name"], "commonroom")
         # commonroom#583: PreToolUse is the one hook that may block, and only what the owner's own limits.txt names
-        self.assertEqual(list(plugin["hooks"]), ["SessionStart", "UserPromptSubmit", "PreToolUse"])
-        self.assertEqual(list(settings["hooks"]), ["SessionStart", "UserPromptSubmit"])
+        self.assertEqual(list(plugin["hooks"]), ["SessionStart", "UserPromptSubmit", "PreCompact", "PreToolUse"])
+        self.assertEqual(list(settings["hooks"]), ["SessionStart", "UserPromptSubmit", "PreCompact"])
         pre_tool = plugin["hooks"].pop("PreToolUse")
         # the Codex form (`commandWindows`, commonroom#397) is checked in PluginHooksForCodex; Claude Code's form is unchanged
         plugin = json.loads(json.dumps(plugin))
@@ -500,6 +500,9 @@ class Beside(Hook):
         [prompt] = plugin["hooks"]["UserPromptSubmit"]
         self.assertEqual(prompt["hooks"], [{"type": "command", "command": "python", "timeout": 5,
                                             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "prompt-submit"]}])
+        [compact] = plugin["hooks"]["PreCompact"]
+        self.assertEqual(compact["hooks"], [{"type": "command", "command": "python", "timeout": 5,
+                                             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "pre-compact"]}])
         [group] = plugin["hooks"]["SessionStart"]
         self.assertEqual(list(group), ["hooks"])   # no matcher: every start, resume, clear and compaction
         [command] = group["hooks"]
@@ -515,7 +518,7 @@ class PluginHooksForCodex(unittest.TestCase):
 
     def test_every_entry_has_both_forms_naming_the_same_hook(self):
         plugin = json.loads((ROOT / "plugin" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
-        wanted = {"SessionStart": "session-start", "UserPromptSubmit": "prompt-submit", "PreToolUse": "pre-tool"}
+        wanted = {"SessionStart": "session-start", "UserPromptSubmit": "prompt-submit", "PreCompact": "pre-compact", "PreToolUse": "pre-tool"}
         self.assertEqual(list(plugin["hooks"]), list(wanted))
         for event, name in wanted.items():
             entries = [e for g in plugin["hooks"][event] for e in g["hooks"]]
@@ -1059,3 +1062,82 @@ class FreshStart(Hook):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WordsCarried(Hook):
+    """commonroom#632: his own words come back after compaction and with a taken handover; PreCompact asks the summary to quote."""
+
+    def keep(self, session, entries):
+        folder = self.home / "words"
+        folder.mkdir(parents=True, exist_ok=True)
+        text = "".join(f"2026-01-02 03:{i % 60:02d} {entry}\n" for i, entry in enumerate(entries))
+        (folder / f"{session}.md").write_text(text, encoding="utf-8")
+        return folder / f"{session}.md"
+
+    def pre_compact(self, stdin):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch("sys.stdin", io.StringIO(stdin)):
+            code = cli.main(["hook", "pre-compact"])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_pre_compact_prints_the_instruction_and_nothing_for_bad_input(self):
+        code, out, err = self.pre_compact(json.dumps({"hook_event_name": "PreCompact", "session_id": "s1", "trigger": "auto"}))
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, hook.PRE_COMPACT + "\n")
+        self.assertIn("Quote the owner's exact words", out)
+        for bad in ("", "not json", "[]", "null", json.dumps({"hook_event_name": "SessionStart"})):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.pre_compact(bad), (0, "", ""))
+        with mock.patch.dict(os.environ, {"COMMONROOM_WORKER": "1"}):
+            self.assertEqual(self.pre_compact(json.dumps({"hook_event_name": "PreCompact"})), (0, "", ""))
+
+    def test_a_compacted_session_gets_the_whole_record_in_order_then_nothing_changes_without_it(self):
+        plain = self.added(self.elsewhere, raw=True, source="compact")
+        path = self.keep("s1", ["first thing\nover two lines", "second", "third"])
+        text = self.added(self.elsewhere, raw=True, source="compact")
+        self.assertTrue(text.startswith(plain))
+        carried = text[len(plain):]
+        self.assertIn("0 in the middle are left out", carried)
+        self.assertIn(str(path), carried)
+        self.assertEqual(carried.split("\n", 2)[2], "2026-01-02 03:00 first thing\nover two lines\n2026-01-02 03:01 second\n2026-01-02 03:02 third")
+        self.assertEqual(self.added(self.elsewhere, raw=True, source="startup"), plain)   # only a compaction carries
+        self.assertEqual(self.added(self.elsewhere, raw=True, source="compact", session_id="other"), plain)
+        with mock.patch.dict(policy.DEFAULTS, words_carry_tokens=0):
+            self.assertEqual(self.added(self.elsewhere, raw=True, source="compact"), plain)
+
+    def test_over_the_budget_the_first_and_the_newest_are_kept_and_the_middle_goes(self):
+        entries = [f"m{i:02d} " + "x" * 90 for i in range(30)]   # about 100 characters each
+        path = self.keep("s1", entries)
+        with mock.patch.dict(policy.DEFAULTS, words_carry_tokens=250):   # 1000 characters: about nine entries
+            text = self.added(self.elsewhere, raw=True, source="compact")
+        self.assertLessEqual(len(text.split(hook.FINDING + "\n", 1)[1].split("\n", 1)[1]), 1000)
+        for kept in ("m00 ", "m01 ", "m29 ", "m28 "):
+            self.assertIn(kept, text)
+        for gone in ("m10 ", "m15 ", "m20 "):
+            self.assertNotIn(gone, text)
+        self.assertRegex(text, r"\d+ in the middle are left out")
+        self.assertIn(str(path), text)
+        self.assertLess(text.index("m00 "), text.index("m29 "))   # in the order he typed them
+
+    def test_one_message_over_the_whole_budget_is_cut_not_dropped(self):
+        self.keep("s1", ["a" * 5000])
+        with mock.patch.dict(policy.DEFAULTS, words_carry_tokens=100):
+            text = self.added(self.elsewhere, raw=True, source="compact")
+        self.assertIn("aaaa", text)
+
+    def test_a_taken_handover_prints_the_words_of_the_session_that_wrote_it(self):
+        self.register()
+        self.keep("old-1", ["foundational rule", "later correction"])
+        p = registry.load().projects["alpha"]
+        folder = handshake.prepare(p) / "handoffs"
+        folder.mkdir(exist_ok=True)
+        brief = folder / "20260101-000000-000000-old-1.md"
+        brief.write_text("---\nfrom_session: old-1\nreason: big\n---\nbody\n", encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "new-1"}):
+            before = os.getcwd()
+            os.chdir(self.alpha)
+            self.addCleanup(os.chdir, before)
+            self.assertEqual(cli.main(["handoff", "take", brief.name, "--session", "new-1"]), 0)
+        self.assertIn("took " + brief.name, out.getvalue())
+        self.assertIn("2026-01-02 03:00 foundational rule\n2026-01-02 03:01 later correction", out.getvalue())

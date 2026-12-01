@@ -26,13 +26,14 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from commonroom import handshake, places, policy, pretool, registry, sessions
+from commonroom import handshake, places, policy, pretool, registry, sessions, words
 from commonroom.dispatch import fill_way, read_way
 from commonroom.ledger import Ledger
 
 SESSION_START = read_way(handshake.TEMPLATES / "session-start.md")
 COLD_RETURN = read_way(handshake.TEMPLATES / "cold-return.md")
 COMPACTED = read_way(handshake.TEMPLATES / "compacted.md")
+PRE_COMPACT = read_way(handshake.TEMPLATES / "pre-compact.md").strip()
 PLACE_START = read_way(handshake.TEMPLATES / "place-start.md")
 HOME_START = read_way(handshake.TEMPLATES / "home-start.md")
 PLACES_RECENT = read_way(handshake.TEMPLATES / "places-recent.md")
@@ -56,8 +57,7 @@ WORKER_WINDOW = 86400   # a folder a room worker ran in within the last day is a
 SENDER_CHARS = 40
 ANSWERS_PER_PROMPT = 2  # answers added to one prompt
 LINE_CHARS = 160        # the most of one line in the places list
-SESSION_ID = re.compile(r"[a-zA-Z0-9_-]+")
-DEVICE_NAME = re.compile(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9]", re.IGNORECASE)
+SESSION_ID, DEVICE_NAME = words.SESSION_ID, words.DEVICE_NAME
 
 
 def _senders(notes: list[dict]) -> str:
@@ -410,7 +410,9 @@ def context(data: dict, now: float | None = None) -> str:
         if ledger is not None:
             ledger.close()
     text = _context(data, now)
-    return f"{text}{chr(10)}{FINDING}" if text else FINDING
+    text = f"{text}{chr(10)}{FINDING}" if text else FINDING
+    carried = words.carry(data.get("session_id")) if data.get("source") == "compact" else ""   # his words survive compaction (#632)
+    return f"{text}{chr(10)}{carried}" if carried else text
 
 
 def _context(data: dict, now: float) -> str:
@@ -475,9 +477,27 @@ def main(stdin=None, stdout=None, limit: float | None = None, event: str = EVENT
     return 0
 
 
+def pre_compact(stdin=None, stdout=None) -> int:
+    """`room hook pre-compact` (commonroom#632): for a PreCompact input, print the instruction that goes to the compaction
+    summary (the hook's plain stdout, https://code.claude.com/docs/en/hooks). Nothing for any other input, a worker, or an
+    error; exit 0 whatever happens."""
+    stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
+    try:
+        data = json.loads(stdin.read() or "null")
+        if isinstance(data, dict) and data.get("hook_event_name", "PreCompact") == "PreCompact" \
+                and not os.environ.get("COMMONROOM_WORKER"):
+            stdout.write(PRE_COMPACT + "\n")
+            stdout.flush()
+    except Exception:   # noqa: BLE001 - the hook must never fail a session
+        pass
+    return 0
+
+
 def cmd_hook(args) -> int:
     """`room hook session-start` and `room hook prompt-submit`: the plugin's hooks. Any other event adds nothing."""
     if args.event == "pre-tool":
         return pretool.main()
+    if args.event == "pre-compact":
+        return pre_compact()
     events = {"session-start": EVENT, "prompt-submit": PROMPT}
     return main(event=events[args.event]) if args.event in events else 0
