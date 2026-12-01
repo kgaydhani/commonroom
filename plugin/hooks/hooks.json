@@ -27,6 +27,19 @@
         ]
       }
     ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/run.py", "pre-compact"],
+            "commandWindows": "if exist \"%PLUGIN_ROOT%\\hooks\\run.py\" python \"%PLUGIN_ROOT%\\hooks\\run.py\" pre-compact",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash|PowerShell|Read|Edit|Write|MultiEdit|NotebookEdit",
