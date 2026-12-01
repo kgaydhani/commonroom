@@ -87,8 +87,12 @@ owner_floor_weekly = { value = 5, min = 1, max = 50 }
 # Minutes (the prompt cache's hour): a prompt to an owner's session this long after its last answer finds the cache
 # expired, so continuing rewrites the whole context (commonroom#367).
 cold_return_minutes = { value = 60, min = 1 }
-# Tokens: below this much context a cold return is cheap, and the hook says nothing (commonroom#367).
+# Tokens: the threshold when the session's first-turn context is unavailable (commonroom#367).
 cold_return_context = { value = 150000, min = 1 }
+# Speak above this many times the session's first-turn context (commonroom#635).
+cold_return_fresh_starts = { value = 3, min = 1 }
+# One-hour cache write price divided by cache read price, for the same context (commonroom#635).
+cold_return_write_read_ratio = { value = 40, min = 1 }
 # Hours: a handoff brief older than this is no longer offered to a new session; `room handoff list` still shows it (commonroom#384).
 handoff_offer_hours = { value = 72, min = 1 }
 
