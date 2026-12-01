@@ -13,6 +13,8 @@ from commonroom import dispatch, person, weights
 PLACED = {"status:ready", "status:in-progress", "status:review", "status:blocked", "parked", "needs:director",
           "owner:human", "claim:external"}   # the last is dispatch.EXTERNAL (dispatch imports this module: no cycle at load)
 DUE = re.compile(r"^\s*Due:\s*(\d{4}-\d{2}-\d{2})\b", re.I | re.M)
+METER_SCOPE = "@room/meters"
+METER_INVARIANTS = {"off-schedule-reset", "odd-weight"}
 
 
 def finding(invariant: str, number: int, detail: str) -> dict:
