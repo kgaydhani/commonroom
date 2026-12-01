@@ -2,7 +2,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from commonroom import dispatch
+from commonroom import config, dispatch
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD, NEW, HEAD = "python -m unittest discover -s tests", "python tests/parallel.py", "abc1234def"
@@ -17,6 +17,11 @@ class ChecksCommand(unittest.TestCase):
         cfg = tomllib.loads((ROOT / "room.toml").read_text(encoding="utf-8"))
         self.assertEqual(cfg["checks"]["test"], NEW)
         self.assertEqual(dispatch.also_accept(cfg), [OLD])
+
+    def test_room_toml_gives_the_suite_fifteen_minutes(self):
+        # The suite takes 6 to 9.5 minutes and `room.py check` counts its lock wait inside the limit (#751).
+        cfg = config.load_text((ROOT / "room.toml").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["checks"]["max_minutes"], 15)
 
     def test_old_command_accepted_only_when_listed(self):
         self.assertFalse(dispatch.tested_on_head(line(OLD), HEAD, NEW))

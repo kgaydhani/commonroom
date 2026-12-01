@@ -1,11 +1,15 @@
+import contextlib
+import io
+import os
 import re
 import shlex
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from commonroom import cli, config as config_mod, registry, starter
+from commonroom import board, cli, config as config_mod, registry, starter
 
 OWNER_LOGIN = "kgaydhani"
 
@@ -153,6 +157,63 @@ class ResearchStarterTests(unittest.TestCase):
         parser = cli.build_parser()
         self.assertEqual(parser.parse_args(["init", "x"]).kind, "code")
         self.assertEqual(parser.parse_args(["init", "x", "--kind", "research"]).kind, "research")
+
+
+class LocalStarterTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name).resolve()
+        self.root, self.home = base / "demo", base / "home"
+        self.root.mkdir(); self.home.mkdir()
+        self.lines = []
+
+    def room(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_local_writes_a_local_board_toml_with_one_role_and_no_repo_or_checks(self):
+        code, out, _ = self.room("init", str(self.root), "--local", "--goal", "X")
+        self.assertEqual(code, 0)
+        cfg = config_mod.load(self.root / "room.toml")
+        self.assertEqual(config_mod.board_kind(cfg), "local")
+        self.assertIsNone(cfg["project"]["repo"])
+        self.assertEqual(cfg["goal"]["milestone"], "X")
+        self.assertNotIn("[checks]", (self.root / "room.toml").read_text(encoding="utf-8"))
+        self.assertEqual(cfg["roles"], {"researcher": ["claude:haiku"]})
+        agents = sorted(p.name for p in (self.root / ".claude" / "agents").iterdir())
+        self.assertEqual(agents, ["researcher.md"])
+        self.assertIn("name: researcher", (self.root / ".claude" / "agents" / "researcher.md").read_text(encoding="utf-8"))
+        self.assertIn("room projects add", out)
+        self.assertIn("room add", out)
+
+    def test_role_names_the_role_and_its_file(self):
+        self.assertEqual(self.room("init", str(self.root), "--local", "--role", "writer")[0], 0)
+        self.assertEqual(set(config_mod.load(self.root / "room.toml")["roles"]), {"writer"})
+        self.assertTrue((self.root / ".claude" / "agents" / "writer.md").is_file())
+        self.assertNotEqual(self.room("init", str(self.root / "x"), "--local", "--role", "../bad")[0], 0)
+
+    def test_the_registered_folder_takes_room_add_with_gh_patched_to_raise(self):
+        self.assertEqual(self.room("init", str(self.root), "--local", "--goal", "X")[0], 0)
+        with mock.patch.dict(os.environ, {"COMMONROOM_HOME": str(self.home)}),                 mock.patch.object(board, "gh", side_effect=AssertionError("gh was called")):
+            code, _, err = self.room("projects", "add", "demo", str(self.root), "--share", "10")
+            self.assertEqual(code, 0, err)
+            code, out, err = self.room("add", "demo", "Look into it", "--role", "researcher")
+            self.assertEqual((code, err), (0, ""), out)
+            code, out, _ = self.room("items", "demo")
+            self.assertIn("Look into it", out)
+
+    def test_without_local_the_files_are_the_same_as_before(self):
+        self.assertEqual(self.room("init", str(self.root))[0], 0)
+        expect = (starter.TEMPLATES / "room.toml").read_text(encoding="utf-8").replace("{name}", '"demo"').replace("{goal}", '"First milestone"')
+        self.assertEqual((self.root / "room.toml").read_text(encoding="utf-8"), expect)
+        names = sorted(p.name for p in (self.root / ".claude" / "agents").iterdir())
+        self.assertEqual(names, ["builder.md", "director.md", "reviewer.md"])
+        for n in names:
+            self.assertEqual((self.root / ".claude" / "agents" / n).read_text(encoding="utf-8"), (starter.TEMPLATES / n).read_text(encoding="utf-8"))
+        self.assertNotEqual(self.room("init", str(self.root / "y"), "--role", "writer")[0], 0)
 
 
 if __name__ == "__main__":
