@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime
 import re
 
-from commonroom import dispatch, weights
+from commonroom import dispatch, person, weights
 
 PLACED = {"status:ready", "status:in-progress", "status:review", "status:blocked", "parked", "needs:director",
           "owner:human", "claim:external"}   # the last is dispatch.EXTERNAL (dispatch imports this module: no cycle at load)
@@ -126,6 +126,12 @@ def overdue_questions(rows: list[dict], now: float) -> list[dict]:
     return [finding("unanswered-question", r["id"], f"The question to {r['to_place']} (route {r['id']}: {r['summary'][:80]!r}) "
                     f"is {int((now - r['due']) // 3600)} hours past its time with no answer: ask again, or close it with "
                     f"`room route undo {r['id']}`.") for r in rows]
+
+
+def person_size(lines: list[str]) -> list[dict]:
+    """One finding for the file while either size target is exceeded."""
+    overages = person.target_overages(len(lines), person.tokens(lines))
+    return [finding("person-size", 0, "Person file: " + ", ".join(overages) + ".")] if overages else []
 
 
 def stale_person_lines(old: list[tuple[int, str]], days: int) -> list[dict]:
