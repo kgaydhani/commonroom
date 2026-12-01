@@ -3,10 +3,11 @@ digest, and wakes the director once for those an agent can fix. Fake board, temp
 import os
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from commonroom import dispatch, handshake, registry
+from commonroom import dispatch, handshake, person, registry
 from commonroom.ledger import Ledger
 from tests import notrials
 from tests.test_dispatch import FakeBoard, cfg_with, issue
@@ -54,6 +55,29 @@ class Sweep(unittest.TestCase):
         board.prs.clear()
         d.housekeeping()
         self.assertEqual(self.ledger.findings("t"), [])
+
+    def test_one_person_size_finding_while_either_target_is_exceeded(self):
+        d = self.dispatcher(FakeBoard([]))
+        home = Path(self.tmp.name)
+        today = date.today().isoformat()
+        short = f"{today} fact"
+        long = f"{today} " + "word " * 648 + "end"
+        for lines, expected in (
+            ([short] * 61, ("61 lines", "target of 60")),
+            ([long], ("814 estimated tokens", "target of 800")),
+            ([long] + [short] * 60, ("61 lines", "target of 60", "1054 estimated tokens", "target of 800")),
+            ([short] * 59, ()),
+            ([short] * 60, ()),
+        ):
+            with self.subTest(expected=expected):
+                person.save(lines, home)
+                d.sweep([], [])
+                findings = self.ledger.findings("t")
+                self.assertEqual(len(findings), int(bool(expected)))
+                if expected:
+                    self.assertEqual(findings[0]["invariant"], "person-size")
+                    for part in expected:
+                        self.assertIn(part, findings[0]["detail"])
 
     def test_a_dry_run_records_nothing(self):
         d = dispatch.Dispatcher(cfg_with(self.tmp.name), self.ledger, board=FakeBoard([issue(5, ["bug"])]),

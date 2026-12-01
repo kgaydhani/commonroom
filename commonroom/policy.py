@@ -36,8 +36,8 @@ GLOBAL_ONLY = {"prompt_max_tokens": "because it limits the room's own text (axio
                                       "(commonroom#367)",
                "handoff_offer_hours": "because it shapes the owner's own sessions alike in every project "
                                       "(commonroom#384)",
-               "person_max_lines": "because it caps the owner's own person file, the same in every project (commonroom#573)",
-               "person_max_tokens": "because it caps the owner's own person file, the same in every project (commonroom#573)",
+               "person_max_lines": "because it sets a size target for the owner's own person file, the same in every project (commonroom#573)",
+               "person_max_tokens": "because it sets a size target for the owner's own person file, the same in every project (commonroom#573)",
                "person_stale_days": "because it ages the owner's own person file, the same in every project (commonroom#574)",
                "places_listed": "because it shapes the owner's own sessions alike in every project (commonroom#578)",
                "places_days": "because it shapes the owner's own sessions alike in every project (commonroom#578)",
