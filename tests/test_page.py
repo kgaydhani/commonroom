@@ -4,10 +4,11 @@ import os
 import shutil
 import subprocess
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from commonroom import dashboard, handshake, page, registry
+from commonroom import dashboard, handshake, page, pageexport, registry
 from commonroom.localboard import LocalBoard
 from tests.test_dispatch import cfg_with
 from tests.test_standings import H, Room
@@ -122,6 +123,79 @@ class PageState(Room):
         self.assertNotIn("https://fonts", html)
         self.assertIn("/api/page", html)
         self.assertNotIn("innerHTML", html)
+
+
+class ProjectActivity(Room):
+    def test_two_boards_without_a_meter_and_with_a_previous_export(self):
+        reg = self.register()
+        self.now = 1_800_000_000
+        alpha, beta = (Path(reg.projects[key].path) / "room.toml" for key in ("alpha", "beta"))
+        alpha.write_text('[project]\nname = "alpha-site"\nrepo = "example/alpha"\nowner = "alice"\n'
+                         '[director]\nlog_issue = 7\n', encoding="utf-8")
+        beta.write_text('[project]\nname = "beta-site"\nboard = "local"\n', encoding="utf-8")
+        local = LocalBoard(handshake.folder_of(reg.projects["beta"]))
+        with mock.patch("commonroom.localboard.time.time", return_value=self.now - 60):
+            done = local.create_issue("Local output", "A fictional result")
+            local.owner_close(done)
+            task = local.create_issue("Local request", "", ["owner:human"])
+        for project, ref, role, status, outputs in (
+            ("alpha-site", "PR #8", "builder", "failed", []),
+            ("beta-site", f"#{task}", "operator", "blocked", []),
+            ("beta-site", None, "director", "done", [{"kind": "director", "ref": f"Released #{task}"}]),
+        ):
+            run = self.ledger.start_run(project, ref, role, "codex", now=self.now - 4 * 86400)
+            self.ledger.finish_run(run, status, outputs, now=self.now - 20)
+        iso = lambda at: datetime.fromtimestamp(at, timezone.utc).isoformat()
+        base = "https://github.com/example/alpha"
+        comments = [{"body": "[agent:director] Approved the plan", "createdAt": iso(self.now - 30),
+                     "author": {"login": login}, "url": base + "/issues/7#issuecomment-10"}
+                    for login in ("alice", "stranger")]
+        remote = mock.Mock(return_value={
+            "merged": [{"number": 8, "title": "An output", "mergedAt": iso(self.now - 2 * 86400), "url": base + "/pull/8"}],
+            "closed": [{"number": 3, "title": "Resolved", "closedAt": iso(self.now - 30), "url": base + "/issues/3"}],
+            "decisions": comments})
+        opened = self.now - 3 * 86400
+        cfg = PageState.cfg(self)
+        args = {"reg": reg, "activity": remote, "queue": lambda repo: [{"number": 4, "title": "Pick a date"}]}
+        state = page.page_state(self.ledger, cfg, self.now, last_opened=opened, **args)
+        remote.assert_called_once_with("example/alpha", ("example/alpha", 7), opened)
+        self.assertEqual((state["last_opened_known"], state["activity_since"]), (True, opened))
+        a, b = state["projects"]
+        self.assertEqual([a["name"], b["name"]], ["alpha", "beta"])
+        keys = ("landed", "owner_tasks", "decisions", "failed")
+        self.assertEqual([[i["url"] for i in a[k]] for k in keys],
+                         [[base + "/issues/3", base + "/pull/8"], [base + "/issues/4"],
+                          [base + "/issues/7#issuecomment-10"], [base + "/pull/8"]])
+        self.assertEqual([[i["number"] for i in b[k]] for k in keys], [[done], [task], [task], [task]])
+        self.assertEqual([i["number"] for i in b["local_items"]], [done, task])
+        fallback = page.page_state(self.ledger, cfg, self.now, **args)
+        self.assertEqual((fallback["last_opened_known"], fallback["activity_since"]), (False, self.now - 86400))
+        self.assertEqual([i["number"] for i in fallback["projects"][0]["landed"]], [3])
+        self.assertEqual(local.issue_state(done), "CLOSED")
+
+    @unittest.skipUnless(shutil.which("node"), "Node is optional for the dashboard render test")
+    def test_export_renders_only_nonempty_lists_and_links_to_local_items(self):
+        state = page.page_state(self.ledger, PageState.cfg(self), self.now, reg=self.register())
+        state["projects"][0].update(landed=[{"number": 3, "text": "Closed #3"}],
+                                    local_items=[{"number": 3, "title": "Local output", "body": "A result"}],
+                                    failed=[{"text": "Build failed", "url": "https://github.com/example/alpha/pull/9"}])
+        script = pageexport.build(state, self.now).split("<script>", 1)[1].split("</script>", 1)[0]
+        dom = """
+const root = {};
+const make = tag => ({tag, style: {}, children: [], appendChild(child) { this.children.push(child); }});
+const document = {createElement: make, getElementById(id) { return root[id] ??= make(id); }};
+"""
+        call = '\nconsole.log(JSON.stringify([root.projects, root["activity-since"]]));'
+        rendered = subprocess.run(["node", "-"], input=dom + script + call, encoding="utf-8",
+                                  capture_output=True, check=True, timeout=10, cwd=self.root)
+        projects, since = json.loads(rendered.stdout)
+        alpha, beta = [p["children"] for p in projects["children"]]
+        self.assertEqual([e["textContent"] for e in alpha if e["tag"] == "h3"], ["Landed and closed", "Failed runs"])
+        self.assertFalse(any(e["tag"] == "h3" for e in beta))
+        self.assertEqual([e["children"][0]["children"][0]["href"] for e in alpha if e["tag"] == "ul"],
+                         ["#item-alpha-3", "https://github.com/example/alpha/pull/9"])
+        self.assertTrue(any(e.get("id") == "item-alpha-3" for e in alpha))
+        self.assertIn("last 24 hours", since["textContent"])
 
 
 class WeeklyActivity(Room):
