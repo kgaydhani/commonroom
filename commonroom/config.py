@@ -32,7 +32,8 @@ DEFAULTS = {
     "effort": {"director": "high", "auditor": "high"},
     "director_share_max": 0.15,
     # The headless director also steers on a cadence, with no other trigger: every `steer_every_hours` since its
-    # last run (0 turns it off). commonroom#41.
+    # last run (0 turns it off). commonroom#41. `wake_on_change`: a list of `{ path, key, say }`; when the project's JSON
+    # file at `path` holds a new value under `key`, the director is woken with the `say` fields quoted (commonroom#688).
     "director": {"steer_every_hours": 3},
     # Shown by `room status`; the director keeps the ready queue under it (commonroom#654: 15 drained in half a day).
     "board": {"ready_cap": 25},
