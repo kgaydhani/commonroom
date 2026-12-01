@@ -3497,7 +3497,7 @@ class Dispatcher:
             return Job("role", role, issue=issue, reason=f"#{issue['number']} is ready for the {role} (background, spare allowance)"), *choice
         return None
 
-    def pick_extra(self, allowed: dict[str, gate.Verdict]) -> tuple[Job, str, str | None] | None:
+    def pick_extra(self, allowed: dict[str, gate.Verdict], held: bool = False) -> tuple[Job, str, str | None] | None:
         """An extra slot for the same provider, only while another is busy, weekly use sits well under the pace line
         and the 5-hour window is under `[parallel] max_5h` (commonroom#15). It takes reviews (short, and they unblock merges), then builds once the queue is deep, then research.
         Director, audits and housekeeping stay with slot 1."""
@@ -3515,11 +3515,11 @@ class Dispatcher:
         busy = any(r["provider"] == provider and r["status"] == "running" for r in self.ledger.recent_runs(self.project, limit=20))
         if not busy:
             return None
-        review = self.pick_review(allowed)   # full verdicts: a review meant for the other provider stays its own
+        review = None if held else self.pick_review(allowed)   # full verdicts keep reviews on their own provider
         if review:
             return review
         open_now = self.mark_changes(self.board.open_issues(None))
-        ready = sorted(self.ready_builds(open_now), key=priority)
+        ready = [] if held else sorted(self.ready_builds(open_now), key=priority)
         if len(ready) >= par.get("min_ready", 3):
             for issue in ready:
                 choice = self.choose(self.build_spec(issue), {provider: v})
@@ -3581,15 +3581,37 @@ class Dispatcher:
                     return Job("review", "reviewer", pr=detail, reason=f"PR #{pr['number']} awaits {'high-risk ' if high_risk else ''}review"), *choice
         return None
 
+    def project_job_hold(self) -> str | None:
+        """Name the first fresh marker for a job running in the project root."""
+        settings = self.cfg.get("dispatch") or {}
+        paths = settings.get("hold_while") or []
+        if not self.root or not paths:
+            return None
+        cutoff = time.time() - settings.get("hold_while_max_hours", 6) * 3600
+        for relative in paths:
+            path = Path(relative)
+            if path.anchor or ".." in path.parts:
+                raise config_mod.ConfigError("[dispatch] hold_while paths must be relative to the project root")
+            try:
+                modified = (self.root / path).stat().st_mtime
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            if modified >= cutoff:
+                return f"held: {relative} exists, the project's own job is running"
+        return None
+
     def pick(self, allowed: dict[str, gate.Verdict]) -> tuple[Job, str, str | None] | None:
+        hold = self.project_job_hold()
+        if hold:
+            self.log(f"   {hold}")
         if self.slot > 1:
-            return self.pick_extra(allowed)
-        review = self.pick_review(allowed)
+            return self.pick_extra(allowed, held=bool(hold))
+        review = None if hold else self.pick_review(allowed)
         if review:
             return review
         builder_spec = self.roles.get("builder", ["claude:sonnet"])
         open_now = self.mark_changes(self.board.open_issues(None))
-        ready = self.ready_builds(open_now)
+        ready = [] if hold else self.ready_builds(open_now)
         running = self.busy_tasks()
         scouting = [i for i in open_now if {"status:ready", "role:scout"} <= labels(i) and f"#{i['number']}" not in running
                     and self.approved(i, open_now) and not self.looking_held()]
