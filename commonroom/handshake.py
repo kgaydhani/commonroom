@@ -484,7 +484,7 @@ def _board(ledger: Ledger, p: registry.Project) -> str | None:
     name = ledger_name(p)
     if ledger.marked(name, ledger.SWEEP) is None:
         return None
-    found = ledger.findings(name)
+    found = [f for f in ledger.findings(name) if f["invariant"] not in steward.METER_INVARIANTS]
     if not found:
         return "Nothing stale."
     shown = sorted(found, key=lambda f: (BOARD_FIRST.get(f["invariant"], len(BOARD_FIRST)), f["since"], f["number"]))[:BOARD_CAP]
@@ -781,6 +781,11 @@ def build_digest(reg: registry.Registry, p: registry.Project, ledger: Ledger, no
     board = _board(ledger, p)
     if board:
         text = text + "\n" + f"## Board check, latest sweep\n{board}" + "\n"
+    meters = ledger.findings(steward.METER_SCOPE)
+    if meters:
+        text += "\n## Room meter findings\n" + "\n".join(f"- {f['detail']}" for f in meters[:BOARD_CAP]) + "\n"
+        if len(meters) > BOARD_CAP:
+            text += f"- and {len(meters) - BOARD_CAP} more (`room.py findings` lists them all).\n"
     shown = _measure(ledger, p)
     if shown:
         text = text + "\n" + f"## Measure\n{shown}" + "\n"
@@ -1091,7 +1096,8 @@ def cmd_findings(args) -> int:
     reg, p = _start(args)
     ledger = Ledger()
     try:
-        found = ledger.findings(ledger_name(p))
+        found = [f for f in ledger.findings(ledger_name(p)) if f["invariant"] not in steward.METER_INVARIANTS]
+        found += ledger.findings(steward.METER_SCOPE)
     finally:
         ledger.close()
     print("\n".join(f"{f['invariant']}: {f['detail']}" for f in found) if found else f"no findings for {p.name}")

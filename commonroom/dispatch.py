@@ -3799,14 +3799,6 @@ class Dispatcher:
                 [services.command_key(c) for c in (self.cfg.get("heartbeat") or {}).get("commands") or []])
             found += steward.trial_final(trials_mod.report(
                 TRIALS_FILE, self.ledger.runs_since(self.project, now - 400 * 86400), now, only_active=True))
-            try:   # the vendor's meters are the machine's: an unreadable history costs only these checks (commonroom#645)
-                home = Path(self.ledger.path).parent
-                for meter in weights_mod.METERS:
-                    found += steward.off_schedule_resets(self.ledger.usage_history("claude", meter, now - 3 * 86400),
-                                                         meter, now - 3 * 86400)
-                    found += steward.odd_weights(weights_mod.read_history(home / weights_mod.FILENAME), meter)
-            except Exception as exc:
-                self.log(f"   steward: the meter checks failed: {exc}")
             try:   # an unreadable route table costs only this check
                 found += steward.overdue_questions([r for r in self.ledger.overdue_questions(now)
                                                     if self.project in (r["from_place"], r["to_place"])], now)
@@ -3821,7 +3813,9 @@ class Dispatcher:
             except Exception as exc:
                 self.log(f"   steward: the person-file check failed: {exc}")
             try:   # an unreadable registry or inbox costs only this check, never the rest of the sweep
-                reg = registry_mod.load(Path(self.ledger.path).parent / registry_mod.FILENAME, check=False)   # the ledger's own home
+                home = Path(self.ledger.path).parent
+                reg = registry_mod.load(home / registry_mod.FILENAME, check=False)   # the ledger's own home
+                self.sweep_meters(home, reg, now)
                 mine = handshake.project_named(reg, self.project)
                 if mine is not None:   # a project not in the registry has no inbox to check
                     waiting = handshake.unread(handshake.read_notes(handshake.folder_of(mine)), mine, self.ledger)
@@ -3834,6 +3828,30 @@ class Dispatcher:
             self.ledger.record_findings(self.project, found)
         except Exception as exc:
             self.log(f"   steward sweep failed: {exc}")
+
+    def sweep_meters(self, home: Path, reg: registry_mod.Registry, now: float):
+        """The heartbeat host or the first configured project in a registry beat reports for the room home.
+        A standalone dispatcher with no registry reports directly into the same home-wide findings."""
+        try:
+            if not self.root or home.resolve() != tokens_mod.rows_file().parent.resolve():
+                return
+            host = os.environ.get(config_mod.HOST_ENV)
+            if not host:
+                host = next((p.path for p in reg.projects.values()
+                             if isinstance(p.path, str) and handshake.room_toml(p)), self.root)
+            if self.root.resolve() != Path(host).resolve():
+                return
+            since = now - 3 * 86400
+            history = weights_mod.read_history(home / weights_mod.FILENAME)
+            found = []
+            for meter in weights_mod.METERS:
+                found += steward.off_schedule_resets(self.ledger.usage_history("claude", meter, since), meter, since)
+                found += steward.odd_weights(history, meter)
+            for f in found:
+                self.log(f"   steward: {f['invariant']}: {f['detail']}")
+            self.ledger.record_findings(steward.METER_SCOPE, found, now=now)
+        except Exception as exc:
+            self.log(f"   steward: the meter checks failed: {exc}")
 
     def collect_tokens(self, now: float):
         """`room tokens collect` once per local day for the whole machine, not per project (commonroom#643). The day is
