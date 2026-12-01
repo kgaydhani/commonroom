@@ -827,11 +827,11 @@ class Interventions(Room):
 class DirectorWakes(Interventions):
     """commonroom#503: director runs counted by wake reason, the 7 days before against the last 7 days."""
 
-    def wake(self, days_ago, reason, role="director"):
+    def wake(self, days_ago, reason, role="director", project="alpha"):
         ledger = Ledger()
         try:
             at = self.NOW - days_ago * self.DAY
-            rid = ledger.start_run("alpha", None, role, "claude", now=at, wake_reason=reason)
+            rid = ledger.start_run(project, None, role, "claude", now=at, wake_reason=reason)
             ledger.finish_run(rid, "done", now=at + 60)
         finally:
             ledger.close()
@@ -849,13 +849,36 @@ class DirectorWakes(Interventions):
     def test_three_reasons_across_two_weeks(self):
         self.wake(1, "empty queue"); self.wake(2, "empty queue"); self.wake(10, "empty queue")
         self.wake(1, "review wanted: PR #5"); self.wake(3, "review wanted: PR #9")
-        self.wake(9, "owner note"); self.wake(1, None); self.wake(12, None)
+        for day in (9, 10, 11, 12):
+            self.wake(day, "owner note")
+        self.wake(1, None); self.wake(12, None)
         self.wake(1, "empty queue", role="builder")
         self.assertEqual(self.lines(), [
             "Director wakes, empty queue: 1 in the 7 days before, 2 in the last 7 days.",
             "Director wakes, review wanted: 0 in the 7 days before, 2 in the last 7 days.",
             "Director wakes, unknown: 1 in the 7 days before, 1 in the last 7 days.",
-            "Director wakes, owner note: 1 in the 7 days before, 0 in the last 7 days."])
+            "Director wakes, owner note: 4 in the 7 days before, 0 in the last 7 days."])
+
+    def test_escalations_group_under_one_kind_for_this_project(self):
+        self.wake(1, "#528 escalated to the director")
+        self.wake(2, "#532 escalated to the director")
+        self.wake(2, "#533 escalated to the director", project="beta")
+        self.assertEqual(self.lines(), [
+            "Director wakes, escalated to the director: 0 in the 7 days before, 2 in the last 7 days."])
+
+    def test_compound_wake_counts_each_kind_once(self):
+        self.wake(1, "#619 escalated to the director; open follow-ups to release: #618")
+        self.wake(2, "#620 escalated to the director; #621 escalated to the director")
+        self.assertEqual(self.lines(), [
+            "Director wakes, escalated to the director: 0 in the 7 days before, 2 in the last 7 days.",
+            "Director wakes, open follow-ups to release: 0 in the 7 days before, 1 in the last 7 days."])
+
+    def test_pr_wakes_group_without_paths(self):
+        for number, path in ((638, "src/config.toml"), (639, "src/rules.toml")):
+            self.wake(1, f"PR #{number} touches director paths ({path}) and waits for the director's approval")
+        self.assertEqual(self.lines(), [
+            "Director wakes, touches director paths and waits for the director's approval: "
+            "0 in the 7 days before, 2 in the last 7 days."])
 
     def test_no_director_runs_adds_no_line(self):
         self.wake(1, "x", role="builder")

@@ -408,15 +408,21 @@ def _interventions(ledger: Ledger, p: registry.Project, now: float) -> str:
 
 def wake_counts(ledger: Ledger, p: registry.Project, now: float) -> dict[str, tuple[int, int]]:
     """Director runs by why they were woken: reason -> (the 7 days before, the last 7 days) (commonroom#503).
-    Reasons are grouped by the text before the first `:`, so issue numbers don't split them; runs from before
-    the reason was stored count as `unknown`."""
+    Each run counts once per distinct kind of reason, ignoring issue and PR numbers, details after `:`, and
+    parenthesised paths. Runs from before the reason was stored count as `unknown`."""
     counts: dict[str, list[int]] = {}
     for r in ledger.runs_since(ledger_name(p), now - 2 * WEEK):
         if r.get("role") != "director" or r["started_at"] > now:
             continue
-        reason = (r.get("wake_reason") or "").split(":", 1)[0].strip() or "unknown"
-        counts.setdefault(reason, [0, 0])[r["started_at"] > now - WEEK] += 1
-    return {k: (v[0], v[1]) for k, v in sorted(counts.items(), key=lambda kv: (-sum(kv[1]), kv[0]))}
+        kinds = set()
+        for reason in (r.get("wake_reason") or "").split("; "):
+            kind = re.sub(r"^(?:PR )?#\d+\s+", "", reason.strip()).partition(":")[0]
+            kind = re.sub(r"\s*\([^()]*\)", "", kind).strip()
+            if kind:
+                kinds.add(kind)
+        for kind in kinds or {"unknown"}:
+            counts.setdefault(kind, [0, 0])[r["started_at"] > now - WEEK] += 1
+    return {k: (v[0], v[1]) for k, v in sorted(counts.items(), key=lambda kv: (-kv[1][1], kv[0]))}
 
 
 def _wakes(ledger: Ledger, p: registry.Project, now: float) -> str:
