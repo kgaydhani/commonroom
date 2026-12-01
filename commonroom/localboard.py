@@ -59,6 +59,7 @@ class LocalBoard:
             return None
         labels, state, milestone, comments = list(base.get("labels") or []), "OPEN", base.get("milestone"), []
         title, body, updated = base["title"], base.get("body") or "", base["ts"]
+        closed = None
         events = self.items / str(number) / "events"
         for path in sorted(events.glob("*.json")) if events.is_dir() else []:
             ev = self._read(path)
@@ -71,8 +72,9 @@ class LocalBoard:
                                  "ts": ev["ts"]})
             elif kind == "labels":
                 labels = [n for n in labels if n not in ev.get("remove", [])] + [n for n in ev.get("add", []) if n not in labels]
-            elif kind == "state":
+            elif kind == "state" and ev["state"] != state:
                 state = ev["state"]
+                closed = _iso(ev["ts"]) if state == "CLOSED" else None
             elif kind == "edit":
                 title, body = ev["title"], ev["body"]
             elif kind == "milestone":
@@ -81,7 +83,7 @@ class LocalBoard:
                 "labels": [{"name": n} for n in labels], "assignees": [{"login": n} for n in base.get("assignees") or []],
                 "milestone": {"title": milestone} if milestone else None,
                 "author": {"login": base.get("author", AUTHOR)}, "createdAt": _iso(base["ts"]), "updatedAt": _iso(updated),
-                "closedAt": None, "comments": [{k: v for k, v in c.items() if k != "ts"} for c in comments]}
+                "closedAt": closed, "comments": [{k: v for k, v in c.items() if k != "ts"} for c in comments]}
 
     def all_issues(self) -> list[dict]:
         return [i for i in (self._item(n) for n in self._numbers()) if i]

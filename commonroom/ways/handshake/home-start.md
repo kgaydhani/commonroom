@@ -1,1 +1,1 @@
-The owner's home place, no project: route work elsewhere. The map and person file are in CLAUDE.md.
+The owner's home place, no project. Route work elsewhere, never do project work here. Map and person file: CLAUDE.md.

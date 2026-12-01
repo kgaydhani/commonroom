@@ -1,1 +1,1 @@
-This session's last answer was {{gap}} ago; its context is about {{context}} tokens. The cache has expired; continuing rewrites it all. {{brief}} It may offer him a fresh session; his choice.
+The prompt cache has expired ({{gap}} since the last answer). Continuing rewrites {{context}} tokens, about {{warm_turns}} warm turns. Fresh session context is {{fresh}}. {{brief}} The owner can choose a fresh session.

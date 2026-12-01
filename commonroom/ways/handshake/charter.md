@@ -1,6 +1,6 @@
 # Charter: {{project}}
 
-What the owner wants, in his words. The room never edits it.
+What the owner wants, in the owner's words. The room never changes it.
 
 ## The outcome, and why
 
@@ -8,6 +8,6 @@ What the owner wants, in his words. The room never edits it.
 
 ## Bounds
 
-## Ready and landed
+## What ready and landed mean
 
 ## Open questions

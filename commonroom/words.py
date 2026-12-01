@@ -2,10 +2,11 @@
 
 `hook._record_words` appends each prompt to `words/<session>.md` in the room home (commonroom#631), whole. This reads
 that file back: the text a compacted session, or one taking a handover brief, is given. It judges nothing and calls no
-model: when the whole record fits in `words_carry_tokens` (characters / 4) it is all carried, in order; when it does not,
+model: when the whole record fits it is all carried, in order; when it does not,
 the first messages and the newest ones are kept and the middle is left out, never only the tail, because what he said
 first is often what everything after it depends on (owner, 25 Nov 2026, commonroom#632). The full file's path is always
-given.
+given. The room it has is the smaller of `words_carry_tokens` (characters / 4) and what Claude Code passes on inline:
+past that it gives the session only a file path and a short preview, which would lose nearly all of it.
 """
 from __future__ import annotations
 
@@ -20,6 +21,24 @@ DEVICE_NAME = re.compile(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9]", re.IGNORECASE)
 ENTRY = re.compile(r"^(?=\d{4}-\d\d-\d\d \d\d:\d\d )", re.MULTILINE)   # each entry opens with its stamp (hook._record_words)
 CARRY = read_way(Path(__file__).resolve().parent / "ways" / "handshake" / "words-carry.md")
 HEAD_SHARE = 0.4   # the part of the budget given to his first messages when the record does not fit
+HOOK_CHARS = 10000    # a hook's additionalContext, whole: https://code.claude.com/docs/en/hooks
+SHELL_CHARS = 25000   # a command's output, about 30,000 less CRLFs: https://code.claude.com/docs/en/tools-reference
+CUT = "…"             # marks the side of a message that was cut
+
+
+def size(text: str) -> int:
+    """The length Claude Code counts: UTF-16 units, so an emoji is two."""
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _cut(entry: str, room: int, newest: bool) -> str:
+    """The start (or the end, with `newest`) of `entry`, marked, at most `room` long."""
+    keep = room - size(CUT)
+    part = entry[-keep:] if newest else entry[:keep]
+    while size(part) > keep:
+        excess = (size(part) - keep + 1) // 2
+        part = part[excess:] if newest else part[:-excess]
+    return CUT + part if newest else part + CUT
 
 
 def file_of(session) -> Path | None:
@@ -30,25 +49,25 @@ def file_of(session) -> Path | None:
 
 
 def _fit(entries: list[str], room: int, newest: bool) -> list[str]:
-    """Whole entries from the start (or the end, with `newest`) of `entries` while they fit in `room` characters; an entry
-    too big for what is left is cut to fit, so one long message never empties the carry."""
+    """Whole entries from the start (or the end, with `newest`) of `entries` while they fit in `room`; an entry too big
+    for what is left is cut to fit when it would otherwise be the only one, so one long message never empties the carry."""
     taken: list[str] = []
     for entry in (reversed(entries) if newest else entries):
-        if len(entry) > room:
-            if not taken and room > 0:
-                taken.append(entry[-room:] if newest else entry[:room])
+        if size(entry) > room:
+            if not taken and room > size(CUT):
+                taken.append(_cut(entry, room, newest))
             break
         taken.append(entry)
-        room -= len(entry)
+        room -= size(entry)
     return taken[::-1] if newest else taken
 
 
-def carry(session) -> str:
-    """The words block for `session`: a line saying what is shown and where the rest is, then his messages as typed.
-    "" when `words_carry_tokens` is 0, the session has no words file, or the file cannot be read."""
-    budget = policy.DEFAULTS["words_carry_tokens"] * 4
+def carry(session, limit: int) -> str:
+    """The words block for `session`, at most `limit` long: a line saying what is shown and where the rest is, then his
+    messages as typed. "" when `words_carry_tokens` is 0, the session has no words file, or the file cannot be read."""
+    tokens = policy.DEFAULTS["words_carry_tokens"]
     path = file_of(session)
-    if budget <= 0 or path is None:
+    if tokens <= 0 or path is None:
         return ""
     try:
         text = path.read_text(encoding="utf-8")
@@ -57,12 +76,16 @@ def carry(session) -> str:
     entries = [e for e in ENTRY.split(text) if e.strip()]
     if not entries:
         return ""
-    if sum(len(e) for e in entries) <= budget:
+    # the header at its longest, its newline, and the newline a cut first message gains
+    head = size(fill_way(CARRY, left=str(len(entries)), path=str(path))) + 2
+    budget = min(tokens * 4, limit - head)
+    if sum(map(size, entries)) <= budget:
         shown, left = entries, 0
     else:
         first = _fit(entries, int(budget * HEAD_SHARE), newest=False)
-        rest = entries[len(first):]
-        last = _fit(rest, budget - sum(len(e) for e in first), newest=True)
+        last = _fit(entries[len(first):], budget - sum(map(size, first)), newest=True)
         shown, left = first + last, len(entries) - len(first) - len(last)
+    if not shown:
+        return ""
     body = "".join(e if e.endswith("\n") else e + "\n" for e in shown)
     return fill_way(CARRY, left=str(left), path=str(path)) + "\n" + body.rstrip("\n")

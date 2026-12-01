@@ -48,6 +48,7 @@ ANSWER_BACK = read_way(handshake.TEMPLATES / "answer-back.md")
 EVENT = "SessionStart"
 PROMPT = "UserPromptSubmit"
 TAIL = 524288           # bytes: only the end of a transcript is read, for its last assistant turn
+FIRST_TURN_HEAD = 524288  # bytes: look for the fresh-start context only near the start
 HEAD = 4194304         # bytes: the most of a rollout's first line that is read to see what it is
 CHUNK = 1048576        # bytes read per step when counting compaction boundaries
 BOUNDARY = re.compile(rb'"subtype"\s*:\s*"compact_boundary"')
@@ -145,6 +146,28 @@ def _ago(seconds: float) -> str:
     return f"{minutes} minutes" if minutes < 120 else f"{minutes // 60} hours"
 
 
+def first_turn_context(path, size: int = FIRST_TURN_HEAD) -> int | None:
+    """Input context of the first assistant turn, if it can be read from the transcript head."""
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read(size).split(b"\n")[:-1]  # only complete lines within the head
+    except OSError:
+        return None
+    for index, raw in enumerate(lines):
+        try:
+            line = json.loads(raw)
+        except ValueError:
+            return None  # an unreadable record may have been the first turn
+        if not isinstance(line, dict):
+            continue
+        if index == 0 and line.get("type") == "session_meta":
+            return next((turn[1] for raw in lines[1:] if (turn := codex_turn(raw)) and turn[1] > 0), None)
+        if line.get("type") == "assistant":
+            parsed = sessions._parse(raw)
+            return parsed[6] if parsed is not None and parsed[6] > 0 else None
+    return None
+
+
 def _brief_line(p, ledger: Ledger | None) -> str:
     """One sentence naming the project's newest untaken handoff brief, or the command that writes one."""
     brief = next((path for path in reversed(handshake.handoffs(p))
@@ -183,8 +206,12 @@ def cold_return(data: dict, now: float | None = None) -> str:
     if not isinstance(path, str):
         return ""
     turn = last_turn(path)
-    if turn is None or now - turn[0] <= policy.DEFAULTS["cold_return_minutes"] * 60 \
-            or turn[1] <= policy.DEFAULTS["cold_return_context"]:
+    if turn is None or now - turn[0] <= policy.DEFAULTS["cold_return_minutes"] * 60:
+        return ""
+    fresh = first_turn_context(path)
+    threshold = (fresh * policy.DEFAULTS["cold_return_fresh_starts"]
+                 if fresh is not None else policy.DEFAULTS["cold_return_context"])
+    if turn[1] <= threshold:
         return ""
     ledger = Ledger.reader()
     try:
@@ -195,7 +222,9 @@ def cold_return(data: dict, now: float | None = None) -> str:
     finally:
         if ledger is not None:
             ledger.close()
-    return fill_way(COLD_RETURN, gap=_ago(now - turn[0]), context=f"{turn[1] // 1000}k", brief=named)
+    return fill_way(COLD_RETURN, gap=_ago(now - turn[0]), context=f"{turn[1] / 1000:g}k", brief=named,
+                    warm_turns=policy.DEFAULTS["cold_return_write_read_ratio"],
+                    fresh=f"{fresh / 1000:g}k tokens" if fresh is not None else "unknown")
 
 
 def _span(path, state: dict, budget: float = LIMIT / 2) -> dict:
@@ -411,7 +440,8 @@ def context(data: dict, now: float | None = None) -> str:
             ledger.close()
     text = _context(data, now)
     text = f"{text}{chr(10)}{FINDING}" if text else FINDING
-    carried = words.carry(data.get("session_id")) if data.get("source") == "compact" else ""   # his words survive compaction (#632)
+    # his words survive compaction (#632), in what the host's cap leaves after the text above
+    carried = words.carry(data.get("session_id"), words.HOOK_CHARS - words.size(text) - 1) if data.get("source") == "compact" else ""
     return f"{text}{chr(10)}{carried}" if carried else text
 
 

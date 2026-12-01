@@ -77,6 +77,18 @@ class Fit(unittest.TestCase):
         rises, resets = weights.daily_rises([a, b, c])
         self.assertEqual((rises[day(0)], resets), (4.0, []))
 
+    def test_five_hour_rollover_first_seen_at_six_counts_from_zero(self):
+        due = T0 + 3600
+        new_due = due + 5 * 3600
+        for delay in (100, -weights.ROLLOVER_SLACK):
+            with self.subTest(delay=delay):
+                readings = [
+                    {"first_seen": T0, "used_pct": 50.0, "resets_at": due},
+                    {"first_seen": due + delay, "used_pct": 6.0, "resets_at": new_due},
+                    {"first_seen": due + 600, "used_pct": 10.0, "resets_at": new_due},
+                ]
+                self.assertEqual(weights.daily_rises(readings), ({day(0): 10.0}, []))
+
     def test_too_little_data_says_what_is_missing(self):
         rows, readings = synthetic(days=3)
         r = weights.fit(rows, readings, "seven_day", today=day(4))

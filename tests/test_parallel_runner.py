@@ -127,5 +127,68 @@ class SplitTests(unittest.TestCase):
         self.assertIn("Ran 5 tests", out)  # same count as one process per module
 
 
+MIXED = ("import unittest\n" + BIG
+         + "class Small(unittest.TestCase):\n    def test_s(self): pass\n")
+BIGFAIL = BIG.replace("def test_3(self): pass", "def test_3(self): self.fail('boom')")
+
+
+def plan_with(files, limit):
+    with tempfile.TemporaryDirectory() as d:
+        for name, body in files.items():
+            (Path(d) / name).write_text(body, encoding="utf-8", newline="\n")
+        return load_runner().plan_units(Path(d), limit)[0]
+
+
+class BatchTests(unittest.TestCase):
+    def test_big_class_splits_into_method_batches_small_stays_whole(self):
+        units = plan_with({"test_m.py": MIXED}, 4)
+        big = [u for u in units if u[1] == "Big"]
+        self.assertEqual(len(big), 3)
+        self.assertEqual(sorted(m for u in big for m in u[3]),
+                         sorted(f"test_{i}" for i in range(9)))
+        self.assertTrue(all(len(u[3]) <= 4 for u in big))
+        self.assertEqual([u[3] for u in units if u[1] == "Small"], [None])
+
+    def test_class_at_threshold_is_not_split(self):
+        units = plan_with({"test_m.py": MIXED}, 9)
+        self.assertEqual([u[3] for u in units], [None, None])
+
+    def test_single_class_module_over_threshold_splits(self):
+        units = plan_with({"test_m.py": "import unittest\n" + BIG}, 4)
+        self.assertEqual(len(units), 3)
+
+    def test_batches_balanced_by_source_lines(self):
+        sizes = {"a": 10, "b": 1, "c": 1, "d": 1, "e": 9, "f": 1}
+        batches = load_runner().split_methods(sizes, 3)
+        loads = sorted(sum(sizes[m] for m in b) for b in batches)
+        self.assertEqual(len(batches), 2)
+        self.assertLessEqual(loads[1] - loads[0], 9)
+
+    def test_same_count_as_discover(self):
+        files = {"test_m.py": MIXED}
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "test_m.py").write_text(MIXED, encoding="utf-8", newline="\n")
+            p = subprocess.run([sys.executable, str(RUNNER), "--start", d, "--jobs", "2",
+                                "--max-class-tests", "4"], cwd=d, capture_output=True, text=True)
+            q = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", d],
+                               cwd=d, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("Ran 10 tests", p.stdout)
+        self.assertIn("Ran 10 tests", q.stderr)
+
+    def test_failure_in_batch_prints_traceback_and_module(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "test_m.py").write_text("import unittest\n" + BIGFAIL,
+                                               encoding="utf-8", newline="\n")
+            p = subprocess.run([sys.executable, str(RUNNER), "--start", d, "--jobs", "2",
+                                "--max-class-tests", "4"], cwd=d, capture_output=True, text=True)
+        out = p.stdout + p.stderr
+        self.assertEqual(p.returncode, 1, out)
+        self.assertIn("MODULE FAILED: test_m.py::Big", out)
+        self.assertIn("Traceback", out)
+        self.assertIn("test_3", out)
+        self.assertIn("Ran 9 tests", out)
+
+
 if __name__ == "__main__":
     unittest.main()

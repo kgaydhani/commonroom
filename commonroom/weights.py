@@ -29,7 +29,6 @@ MIN_DAYS = 6        # usable days a fit needs, and at least models + 2
 MODEL_DAYS = 3      # usable days a model must appear on to be fitted
 ROLLOVER_SLACK = 1800.0
 JITTER = 2.0        # points of disagreement between meter sources
-FRESH = 2.0         # a window first seen at or below this many points began at zero
 
 # API dollars per million tokens: input, output, cache write (5 minute), cache read. Read 25 Nov 2026 from the vendor's
 # price page. A model not listed is priced as its family's latest.
@@ -82,10 +81,10 @@ def daily_rises(readings: list[dict]) -> tuple[dict, list[str]]:
         if prev is None:
             high = pct
         elif window_changed(prev, r):
-            if prev.get("resets_at") and r["first_seen"] >= prev["resets_at"] - ROLLOVER_SLACK and pct <= FRESH:
+            if prev.get("resets_at") and r["first_seen"] >= prev["resets_at"] - ROLLOVER_SLACK:
                 rises[day] = rises.get(day, 0.0) + pct          # natural rollover: the new window began at zero
             else:
-                resets.add(day)                                  # fell early, or first seen part-way: not fitted across
+                resets.add(day)                                  # early or unconfirmed reset: not fitted across
             high = pct
         else:
             rises[day] = rises.get(day, 0.0) + max(0.0, pct - high)
