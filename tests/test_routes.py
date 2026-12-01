@@ -82,6 +82,11 @@ class Questions(Routes):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("COMMONROOM_WORKER", None)   # a room worker runs these tests: the hook must not think it is one
+        # The hook gives up after LIMIT (2 s) and then adds nothing. Under a loaded parallel run the answer can take longer
+        # (commonroom#747), so these tests lift the deadline, as tests/test_hook.py does.
+        limit = mock.patch.object(hook, "LIMIT", 30.0)
+        limit.start()
+        self.addCleanup(limit.stop)
 
     def ask(self, session="s1", within=None):
         extra = ["--within", str(within)] if within else []
@@ -130,6 +135,9 @@ class Questions(Routes):
         hook.main(__import__("io").StringIO(json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "s1",
                                                         "cwd": str(self.alpha)})), out, event="UserPromptSubmit")
         self.assertIn("yes", json.loads(out.getvalue())["hookSpecificOutput"]["additionalContext"])
+
+    def test_the_hook_deadline_is_lifted_for_these_tests(self):
+        self.assertEqual(hook.LIMIT, 30.0)
 
     def test_an_unanswered_question_past_its_time_is_a_finding(self):
         rid = self.ask()
