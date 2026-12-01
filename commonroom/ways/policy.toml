@@ -112,8 +112,8 @@ unread_note_hours = { value = 24, min = 1 }
 question_hours = { value = 24, min = 1 }
 
 # The owner's person file (commonroom#573, docs/layer.md): one small file, `person.md` in the room home, one dated line
-# per fact. Long instruction files and injected memory cost tokens and lower task success (#554), so the cap is
-# enforced in code. Tokens are estimated as characters / 4. Room-wide only.
+# per fact. Long instruction files and injected memory cost tokens and lower task success (#554). These room-wide
+# size targets are reported, not enforced (#634). Tokens are estimated as characters / 4.
 person_max_lines = { value = 60, min = 1 }
 person_max_tokens = { value = 800, min = 1 }
 # Days (180): a person-file line older than this is a steward finding, so the owner can confirm or remove it. The
@@ -133,3 +133,6 @@ session_start_max_tokens = { value = 300, min = 1 }
 # the owner's sessions lived over three days, two roamed across 17 and 35 folders). Room-wide only.
 fresh_start_days = { value = 3, min = 1 }
 fresh_start_places = { value = 3, min = 1 }
+
+# Keep complete interactive prompts locally in the room home's words/ folder (commonroom#631). Room-wide only.
+words_keep = true
