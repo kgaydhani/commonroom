@@ -17,7 +17,8 @@ NAMES = ("review_rounds", "incomplete_rounds", "ci_bounces", "ci_reruns", "ci_ba
          "notify_max", "heartbeat_failures", "run_timeout_seconds", "prompt_max_tokens", "templates_max_tokens", "pie_idle_minutes",
          "owner_floor_weekly", "pie_notice_margin", "pie_own_active_minutes", "cold_return_minutes", "cold_return_context",
          "handoff_offer_hours", "looking_max_percent", "unread_note_hours", "person_max_lines", "person_max_tokens", "person_stale_days",
-         "places_listed", "places_days", "session_start_max_tokens", "question_hours", "fresh_start_days", "fresh_start_places")
+         "places_listed", "places_days", "session_start_max_tokens", "question_hours", "fresh_start_days", "fresh_start_places",
+         "words_keep")
 # Name -> why no project may set it.
 GLOBAL_ONLY = {"prompt_max_tokens": "because it limits the room's own text (axiom A9)",
                "templates_max_tokens": "because it limits the room's own text (axiom A9)",
@@ -42,6 +43,7 @@ GLOBAL_ONLY = {"prompt_max_tokens": "because it limits the room's own text (axio
                "places_days": "because it shapes the owner's own sessions alike in every project (commonroom#578)",
                "fresh_start_days": "because it shapes the owner's own sessions alike in every project (commonroom#580)",
                "fresh_start_places": "because it shapes the owner's own sessions alike in every project (commonroom#580)",
+               "words_keep": "because it controls the owner's prompt record across projects (commonroom#631)",
                "question_hours": "because the asking session's command sets it, not a project (commonroom#577)",
                "session_start_max_tokens": "because it limits the room's own text (axiom A9, commonroom#578)"}
 
@@ -54,10 +56,9 @@ def check(name: str, value, where: str, low: int = 0, high: int | None = None) -
     return value
 
 
-def read_table(path: Path) -> tuple[dict[str, int], dict[str, tuple[int, int | None]]]:
+def read_table(path: Path) -> tuple[dict[str, int | bool], dict[str, tuple[int, int | None]]]:
     """Every value in the table at `path`, and each name's (floor, ceiling): (0, None) when it sets neither. A missing
-    file raises FileNotFoundError naming it; a missing, unknown or non-integer name, or a value outside its own
-    bounds, raises ValueError naming it."""
+    file raises FileNotFoundError naming it. Values are integers within their bounds, with a boolean for words_keep."""
     with open(path, "rb") as handle:
         table = tomllib.load(handle)
     missing = [n for n in NAMES if n not in table]
@@ -67,6 +68,11 @@ def read_table(path: Path) -> tuple[dict[str, int], dict[str, tuple[int, int | N
                                                  + ([f"unknown {', '.join(unknown)}"] if unknown else [])))
     values, bounds = {}, {}
     for n in NAMES:
+        if n == "words_keep":
+            if not isinstance(table[n], bool):
+                raise ValueError(f"{path}: {n} must be true or false")
+            values[n], bounds[n] = table[n], (0, 1)
+            continue
         entry = table[n] if isinstance(table[n], dict) else {"value": table[n]}
         stray = sorted(set(entry) - {"value", "min", "max"})
         if stray or "value" not in entry:
@@ -77,7 +83,7 @@ def read_table(path: Path) -> tuple[dict[str, int], dict[str, tuple[int, int | N
     return values, bounds
 
 
-def load_policy(path: Path) -> dict[str, int]:
+def load_policy(path: Path) -> dict[str, int | bool]:
     """Every value in the table at `path` (see `read_table`)."""
     return read_table(path)[0]
 
