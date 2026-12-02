@@ -9,7 +9,7 @@ from commonroom.lock import claim_lock
 
 REPO = Path(__file__).resolve().parent.parent
 HEARTBEAT = {
-    "heartbeat.cmd": "98f219b1321e5b3bc73e5c8b994d01bc146ad17ebf0165405bebbf1bf474da43",
+    "heartbeat.cmd": "4108d0b01c6d230cc6586ce016fcf802785d6f94175d69666b5d0b514eafd56b",
     "heartbeat.vbs": "cdb0579aadc93c46a818ea27037f123a1cbd8adab38d27b109174a038965e3b4",
 }
 

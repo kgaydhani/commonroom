@@ -66,8 +66,12 @@ codex_parallel_builds = true
 codex = "Seven of this repo's tests fail only inside the Codex sandbox (commonroom#184): the git clone/push tests in test_self_serve.LiveCheckout and test_dispatch (msys sh.exe CreateFileMapping), two test_scratch_env tests that write outside the worktree, and test_another_projects_workers_are_not_the_owner. If those are your only failures, push and name them in the PR; the reviewer runs the suite outside the sandbox."
 
 [parallel]
-# One slot: the heartbeat starts a single Claude dispatcher for this project.
-claude_slots = 1
+# Director 2026-12-02 (#779): with 90% of the Claude week gone the plan meter read 54%, so about 40% of the allowance would
+# go unused, and this project had spent about 23% of its 55 share. A single slot made reviews wait for builds. Slot 2 is
+# started by heartbeat.cmd. pick_extra gates are unchanged. Back to 1 if, in the first 3 days, a reviewer reports
+# `TESTS: INCOMPLETE` because the suite waited on another run's check lock, or the five-hour meter crosses max_5h from
+# this project's runs.
+claude_slots = 2
 
 [director]
 room_findings = true
