@@ -644,6 +644,77 @@ class WithLedger(unittest.TestCase):
         cfg["director"] = {"steer_every_hours": 0}                     # 0 turns it off
         self.assertIsNone(d.director_trigger())
 
+    def wake_setup(self, state):
+        root = Path(self.tmp.name) / "wakeproj"
+        (root / "data").mkdir(parents=True, exist_ok=True)
+        self.wake_file = root / "data" / "state.json"
+        if state is not None:
+            self.wake_file.write_text(state, encoding="utf-8")
+        cfg = cfg_with(self.tmp.name)
+        cfg["_root"] = str(root)
+        cfg["director"] = {"steer_every_hours": 0, "wake_on_change": [
+            {"path": "data/state.json", "key": "finished", "say": ["ok", "commit", "error"]}]}
+        board = FakeBoard([issue(30, ["status:ready", "role:builder"])])
+        return dispatch.Dispatcher(cfg, self.ledger, board=board, log=lambda *_: None), cfg
+
+    def wake_start(self, d):
+        """What pick() does when a director job starts with the reason."""
+        reason = d.director_trigger()
+        for key in d.wake_told:
+            self.ledger.mark(d.project, key)
+        return reason
+
+    def test_wake_on_change_names_new_value_once(self):
+        d, _ = self.wake_setup('{"finished": "t1", "ok": true}')
+        self.assertIsNone(d.director_trigger())                      # first sight: recorded, no reason
+        self.wake_file.write_text('{"finished": "t2", "ok": true, "commit": "cef98dc"}', encoding="utf-8")
+        reason = d.director_trigger()
+        self.assertEqual(reason.count("finished changed"), 1)
+        self.assertIn("(t2)", reason); self.assertIn("ok=true", reason); self.assertIn("commit=cef98dc", reason)
+        self.assertEqual(d.director_trigger(), reason)               # not told yet: asked again, still there
+        self.wake_start(d)
+        self.assertIsNone(d.director_trigger())
+
+    def test_wake_on_change_quotes_trimmed_error(self):
+        d, _ = self.wake_setup('{"finished": "t1", "ok": true}')
+        d.director_trigger()
+        self.wake_file.write_text('{"finished": "t2", "ok": false, "error": "' + "x" * 500 + '"}', encoding="utf-8")
+        reason = d.director_trigger()
+        self.assertIn("ok=false", reason); self.assertIn("error=" + "x" * 200, reason)
+        self.assertNotIn("x" * 201, reason)
+
+    def test_wake_on_change_quiet_when_unchanged_missing_or_not_json(self):
+        d, _ = self.wake_setup('{"finished": "t1"}')
+        d.director_trigger()
+        self.assertIsNone(d.director_trigger())                      # unchanged
+        self.wake_file.write_text("not json {", encoding="utf-8")
+        self.assertIsNone(d.director_trigger())
+        self.wake_file.unlink()
+        self.assertIsNone(d.director_trigger())
+        d2, _ = self.wake_setup(None)
+        self.assertIsNone(d2.director_trigger())
+
+    def test_wake_on_change_first_sight_fires_nothing(self):
+        d, _ = self.wake_setup('{"finished": "old", "ok": false}')
+        self.assertIsNone(d.director_trigger())
+        self.assertIsNone(d.director_trigger())
+
+    def test_wake_on_change_survives_the_director_cooldown(self):
+        d, _ = self.wake_setup('{"finished": "t1"}')
+        d.director_trigger()
+        self.wake_file.write_text('{"finished": "t2", "ok": true}', encoding="utf-8")
+        run = self.ledger.start_run("t", None, "director", "claude")
+        self.ledger.finish_run(run, "done", outputs=[{"kind": "director", "ref": "x"}])
+        self.assertIsNone(d.director_trigger())                      # cooling down
+        self.ledger.db.execute("UPDATE runs SET started_at=?", (time.time() - 7200,)); self.ledger.db.commit()
+        self.assertIn("finished changed (t2)", d.director_trigger())
+
+    def test_without_wake_on_change_nothing_is_added(self):
+        d, cfg = self.wake_setup('{"finished": "t1"}')
+        del cfg["director"]["wake_on_change"]
+        self.assertIsNone(d.director_trigger())
+        self.assertEqual(d.wake_told, [])
+
     def bulletin_setup(self, bulletin=True):
         cfg = cfg_with(self.tmp.name)
         if bulletin:

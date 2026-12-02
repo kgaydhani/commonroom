@@ -1422,6 +1422,7 @@ class Dispatcher:
         self._provider = None
         self.ci = config_mod.has_ci(cfg)
         # Globs of repo files whose PRs also need the director's approval to merge (commonroom#49). Empty: no extra gate.
+        self.wake_told: list[str] = []    # mark keys of the wake_on_change values the last director_trigger named
         self.stamp_told: list[str] = []   # mark keys of the stamp PRs the last director_trigger named (commonroom#434)
         self.looking_logged = None
         self.stamp_only = False   # set by director_trigger: every reason came from ready_for_director (commonroom#342)
@@ -3630,7 +3631,7 @@ class Dispatcher:
             if choice:
                 # A run for director-path stamps only judges those lines: a lower effort when `[director] stamp_effort` says so (#342).
                 stamp = (self.cfg.get("director") or {}).get("stamp_effort") if self.stamp_only else None
-                for key in self.stamp_told:
+                for key in self.stamp_told + self.wake_told:
                     self.ledger.mark(self.project, key)   # this run is told: the fast lane won't fire for it again
                 return Job("direct", "director", reason=trigger, effort=stamp or None), *choice
         # The periodic audit: the frontier model steps back, judges everything, acts, and reports to the owner.
@@ -3822,11 +3823,8 @@ class Dispatcher:
             found += steward.trial_final(trials_mod.report(
                 TRIALS_FILE, self.ledger.runs_since(self.project, now - 400 * 86400), now, only_active=True))
             try:   # an unreadable person file costs only this check
-                days = self.policy_overrides.get("person_stale_days", policy_mod.DEFAULTS["person_stale_days"])
                 lines = person_mod.load(Path(self.ledger.path).parent)
                 found += steward.person_size(lines)
-                found += steward.stale_person_lines(
-                    person_mod.stale(lines, datetime.date.fromtimestamp(now), days), days)
             except Exception as exc:
                 self.log(f"   steward: the person-file check failed: {exc}")
             try:   # an unreadable registry or inbox costs only this check, never the rest of the sweep
@@ -3891,6 +3889,12 @@ class Dispatcher:
             since = now - 3 * 86400
             history = weights_mod.read_history(home / weights_mod.FILENAME)
             found = []
+            try:   # the person file is room-wide: its stale lines are raised once here, not in every project (commonroom#694)
+                days = self.policy_overrides.get("person_stale_days", policy_mod.DEFAULTS["person_stale_days"])
+                found += steward.stale_person_lines(
+                    person_mod.stale(person_mod.load(home), datetime.date.fromtimestamp(now), days), days)
+            except Exception as exc:
+                self.log(f"   steward: the person-file check failed: {exc}")
             for meter in weights_mod.METERS:
                 found += steward.off_schedule_resets(self.ledger.usage_history("claude", meter, since), meter, since)
                 found += steward.odd_weights(history, meter)
@@ -3957,6 +3961,7 @@ class Dispatcher:
         since = last["started_at"] if last else 0
         self.stamp_only = False
         self.stamp_told = []
+        self.wake_told = []
         age = time.time() - since
         if age < self.policy("director_cooldown_seconds"):
             # The fast lane (commonroom#434): past the stamp cooldown, only PRs waiting on the director's stamp, and
@@ -4027,6 +4032,7 @@ class Dispatcher:
         bulletin = self.bulletin_missed(since)
         if bulletin:
             reasons.append(bulletin)
+        reasons += self.wake_reasons()
         # The director is always on it (owner, 9 Oct; commonroom#41): even with no event, it steers every few hours.
         steer = float((self.cfg.get("director") or {}).get("steer_every_hours", 3) or 0)
         if steer and time.time() - since >= steer * 3600 and not (not reasons and self.looking_held()):
@@ -4038,6 +4044,39 @@ class Dispatcher:
         if reasons and follow_ups and not self.stamp_only:
             reasons.append("open follow-ups to release: " + ", ".join(f"#{n}" for n in follow_ups[:5]))
         return "; ".join(reasons) or None
+
+    def wake_reasons(self) -> list[str]:
+        """`[director] wake_on_change`: a project's JSON file whose `key` holds a value no director run was told about
+        is one reason, quoting the `say` fields. The value is marked told only when a run starts with it (choose_job),
+        so a cooldown or busy slot delays the reason, never drops it. First sight of an entry records its value, no reason."""
+        reasons = []
+        for entry in (self.cfg.get("director") or {}).get("wake_on_change") or []:
+            try:
+                path, key = str(entry["path"]), str(entry["key"])
+                say = [str(f) for f in entry.get("say") or []]
+                data = json.loads((self.root / path).read_text(encoding="utf-8"))
+                value = data[key]
+                if isinstance(value, (dict, list)) or value is None or value == "":
+                    raise ValueError("no plain value")
+            except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                self.log(f"   wake_on_change {entry.get('path') if isinstance(entry, dict) else entry}: {type(exc).__name__}: {exc}")
+                continue
+            prefix = f"wake:{path}|{key}|"
+            mark = f"{prefix}{value}"
+            if self.ledger.marked(self.project, mark) is not None:
+                continue
+            if not self.ledger.marks(self.project, prefix):
+                if not self.dry_run:
+                    self.ledger.mark(self.project, mark)   # first sight: the old build is not news
+                continue
+            parts = []
+            for field in say:
+                if field in data:
+                    text = str(data[field]).lower() if isinstance(data[field], bool) else str(data[field])
+                    parts.append(f"{field}={text[:200]}")
+            reasons.append(f"{path} {key} changed ({value})" + (": " + ", ".join(parts) if parts else ""))
+            self.wake_told.append(mark)
+        return reasons
 
     def bulletin_missed(self, last_director: float, now: float | None = None) -> str | None:
         """The owner's digest is due by each `[bulletin] deadlines` time (commonroom#82). Missed: the latest passed

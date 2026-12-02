@@ -81,6 +81,19 @@ class Handoff(Room):
         self.assertTrue(path.read_bytes().startswith(b"---\nfrom_session: abc 123\n"))
         self.assertNotIn(b"\r\n", path.read_bytes())
 
+    def test_the_brief_names_the_words_file_when_the_session_has_one(self):
+        (self.home / "words").mkdir(parents=True)
+        words = self.home / "words" / "s1.md"
+        words.write_text("2026-12-01 10:00 never as rules\n", encoding="utf-8")
+        self.room("handoff", "alpha", "--session", "s1", "--reason", "switching", stdin=TEXT, cwd=self.alpha)
+        self.room("handoff", "alpha", "--session", "s2", "--reason", "switching", stdin=TEXT, cwd=self.alpha)
+        first, second = sorted(self.handoffs(), key=lambda f: self.fields(f)["from_session"])
+        one, two = (f.read_text(encoding="utf-8") for f in (first, second))
+        self.assertIn(f"`{words}`", one)
+        self.assertNotIn("words/", two)
+        for brief in (one, two):
+            self.assertIn("Quote his decisions and corrections", brief)
+
     def test_the_built_part_lists_open_work_and_the_sessions_text_follows_it(self):
         self.git_repo()
         ledger = Ledger()
