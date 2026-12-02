@@ -1042,6 +1042,26 @@ class FreshStart(Hook):
             transcript.write(json.dumps({"type": "user", "cwd": str(other_roots[2])}) + "\n")
         self.assertIn("4 folders wide", self.prompt(path, cwd=self.elsewhere))
 
+    @unittest.skipUnless(GIT, "git is required for checkout and worktree tests")
+    def test_git_runs_once_per_folder_across_prompts(self):
+        git(self.alpha, "init", "-q")
+        path = self.long_transcript(0.5, self.subfolders(self.alpha))
+        real = subprocess.run
+        with mock.patch.object(hook.subprocess, "run", side_effect=real) as run:
+            self.assertEqual(self.prompt(path, cwd=self.elsewhere), "")
+            first = run.call_count
+            self.assertEqual(self.prompt(path, cwd=self.elsewhere), "")
+            self.assertEqual(run.call_count, first)
+        self.assertEqual(first, 4)
+
+    def test_place_count_stops_asking_git_when_its_budget_runs_out(self):
+        folders = [str(p) for p in self.subfolders(self.tmp / "wide")]
+        cache = {}
+        with mock.patch.object(hook.subprocess, "run") as run:
+            self.assertEqual(hook._place_count(folders, cache, budget=-1), 4)
+        run.assert_not_called()
+        self.assertEqual(cache, {})
+
     def test_an_old_session_is_offered_once_with_the_handover_command(self):
         self.register()
         path = self.long_transcript(3.5, 1)

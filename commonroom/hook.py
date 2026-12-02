@@ -285,8 +285,11 @@ def _offered(session: str, now: float, record: bool = False) -> bool:
     return False
 
 
-def _place_count(dirs: list[str]) -> int:
-    """Count projects, Git repositories and saved places that contain the scanned directories."""
+def _place_count(dirs: list[str], git_roots: dict, budget: float = LIMIT / 4) -> int:
+    """Count projects, Git repositories and saved places that contain the scanned directories. `git_roots` remembers each
+    folder's Git root (or "" for none) so Git runs at most once per folder per session; it is filled in here. When `budget`
+    seconds run out, folders not yet asked count as their own roots and are asked on a later prompt."""
+    stop = time.monotonic() + budget
     project_roots = {sessions.path_key(p.path) for p in registry.load(check=False).projects.values()}
     known_places = sorted(places.load()["places"], key=len)
     roots = set()
@@ -295,7 +298,8 @@ def _place_count(dirs: list[str]) -> int:
             roots.add(project)
             continue
         # Prefer Git over saved places, which can include entries discovered from individual subfolders.
-        if os.path.isdir(cwd):
+        if cwd not in git_roots and time.monotonic() < stop and os.path.isdir(cwd):
+            git_roots[cwd] = ""
             try:
                 git = subprocess.run(
                     ["git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
@@ -306,10 +310,12 @@ def _place_count(dirs: list[str]) -> int:
                     # Linked worktrees share a common Git directory. Use the main checkout's path when available.
                     common_dir = Path(common)
                     root = sessions.path_key(common_dir.parent if common_dir.name == ".git" else common_dir)
-                    roots.add(sessions._within(root, project_roots) or sessions._within(top, project_roots) or root)
-                    continue
+                    git_roots[cwd] = root
             except (OSError, subprocess.SubprocessError):
                 pass
+        if git_roots.get(cwd):
+            roots.add(sessions._within(git_roots[cwd], project_roots) or git_roots[cwd])
+            continue
         # Discovery may record both a place and its subfolders. Use the outermost saved root.
         roots.add(next((place for place in known_places if sessions._within(cwd, (place,))), cwd))
     return len(roots)
@@ -330,14 +336,18 @@ def fresh_start(data: dict, now: float | None = None) -> str:
     before = scans.get(session, {})
     state = _span(path, before)
     if state != {k: before.get(k) for k in state}:
-        _store(SCANS, scans | {session: state | {"at": now}})
+        scans = scans | {session: state | {"git": before.get("git", {}), "at": now}}
+        _store(SCANS, scans)
     began, dirs = state["first"], state["dirs"]
     days, limit = policy.DEFAULTS["fresh_start_days"], policy.DEFAULTS["fresh_start_places"]
+    git_roots = dict(before.get("git", {}))
     if began is not None and now - began > days * 86400:
         why = f"{int((now - began) // 86400)} days old"
-    elif len(dirs) > limit and (count := _place_count(dirs)) > limit:
+    elif len(dirs) > limit and (count := _place_count(dirs, git_roots)) > limit:
         why = f"{count} folders wide"
     else:
+        if git_roots != before.get("git", {}):
+            _store(SCANS, scans | {session: scans.get(session, state) | {"git": git_roots, "at": now}})
         return ""
     ledger = Ledger.reader()
     try:
