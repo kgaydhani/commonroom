@@ -98,7 +98,7 @@ class Config(unittest.TestCase):
         self.assertFalse(config.has_ci(cfg))
         self.assertEqual(cfg["checks"]["test"], "python tests/parallel.py")
         self.assertLess(cfg["share"]["max"], 0.5)                       # a modest share, not half the plan
-        self.assertEqual(cfg["parallel"]["claude_slots"], 1)
+        self.assertEqual(cfg["parallel"]["claude_slots"], 2)    # #779: slot 2 is started by heartbeat.cmd
         self.assertTrue(cfg["project"]["worktrees"].startswith("D:/Dev/commonroom-wt/"))
         for role in ("builder", "reviewer", "director", "scout"):          # every role it can dispatch has a prompt
             self.assertTrue((REPO / ".claude" / "agents" / f"{role}.md").is_file(), role)
@@ -837,6 +837,10 @@ class PullSafety(unittest.TestCase):
         self.assertIn('/d "%~dp0."', room[0]); self.assertIn("--provider claude", room[0])
         self.assertTrue(room[0].strip().startswith('if exist "%~dp0room.toml" start'))
         self.assertTrue(block[-2].strip().endswith('--provider claude >> "%LOGS%\\heartbeat-claude.log" 2>&1'))
+        slot2 = [l for l in block if "heartbeat-commonroom-claude2.log" in l]      # commonroom#779
+        self.assertEqual(len(slot2), 1)
+        self.assertTrue(slot2[0].strip().startswith('if exist "%~dp0room.toml" start "" /b /d "%~dp0."'))
+        self.assertIn("--provider claude --slot 2 >>", slot2[0])
 
     def test_heartbeat_runs_the_rooms_codex_dispatcher_inside_one_block(self):
         """commonroom#275: Common Room's own Codex dispatcher, from this checkout, with its own log."""

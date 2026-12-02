@@ -126,6 +126,39 @@ class EstimateSpend(unittest.TestCase):
         self.assertSpend(spend(samples, [run("alpha", 0, 3, cost=1.0)]), {"alpha": 2.0})
 
 
+def mrun(project, model, start=0, end=1, cost=1):
+    return {**run(project, start, end, cost), "model": model}
+
+
+class PerPoint(unittest.TestCase):
+    """commonroom#778: one gap's growth is shared by each model's cost per point of the meter."""
+    GAP = [sample(0, 0, 10), sample(1, 1, 16)]
+
+    def split(self, runs, per_point):
+        return pie.estimate_spend(self.GAP, runs, until=100 * H, per_point=per_point)
+
+    def test_a_fable_run_takes_two_thirds_against_an_opus_run_of_equal_cost(self):
+        got = self.split([mrun("a", "claude-fable-5-1"), mrun("b", "claude-opus-5")], {"fable": 5.0, "opus": 10.0})
+        self.assertAlmostEqual(got["a"], 4.0)
+        self.assertAlmostEqual(got["b"], 2.0)
+
+    def test_no_weights_or_a_model_missing_from_them_splits_as_before(self):
+        runs = [mrun("a", "claude-fable-5-1"), mrun("b", "claude-opus-5")]
+        for weights in (None, {}, {"fable": 5.0}, {"fable": 5.0, "opus": 0}):
+            got = self.split(runs, weights)
+            self.assertAlmostEqual(got["a"], 3.0)
+            self.assertAlmostEqual(got["b"], 3.0)
+
+    def test_runs_with_no_cost_still_split_by_seconds(self):
+        runs = [mrun("a", "fable", cost=None), mrun("b", "opus", end=0.5, cost=None)]
+        got = self.split(runs, {"fable": 5.0, "opus": 10.0})
+        self.assertAlmostEqual(got["a"], 4.0)
+
+    def test_the_total_never_exceeds_the_growth(self):
+        got = self.split([mrun("a", "fable"), mrun("b", "opus"), mrun("c", "sonnet")], {"fable": 5.0, "opus": 10.0, "sonnet": 10.0})
+        self.assertAlmostEqual(sum(got.values()), 6.0)
+
+
 class Lines(unittest.TestCase):
     def test_a_line_is_share_times_elapsed_plus_its_slice_of_slack(self):
         # Half the week gone, share 40, plan slack 8: 40 * 0.5 + 8 * 40% = 20 + 3.2.

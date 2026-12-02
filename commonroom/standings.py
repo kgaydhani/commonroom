@@ -15,7 +15,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from commonroom import away, config as config_mod, pie, raises, sessions
+from commonroom import away, config as config_mod, pie, raises, sessions, weights
 from commonroom.liveness import orphaned
 from commonroom.registry import Registry, RegistryError
 
@@ -93,6 +93,20 @@ def runs(ledger, win: Window, now: float) -> list[dict]:
 NO_NAME = "(no project name)"
 
 
+def per_point(ledger) -> dict:
+    """{model family: API dollars per point} of the latest `seven_day` fit in the room home's weights history, or {}
+    when there is none (no file, an unreadable one, or no usable weights)."""
+    rows = [r for r in weights.read_history(Path(ledger.path).parent / weights.FILENAME) if r["meter"] == "seven_day"]
+    if not rows:
+        return {}
+    models = max(rows, key=lambda r: str(r["date"]))["models"]
+    try:
+        return {m: v["dollars_per_point"] for m, v in models.items()
+                if isinstance(v["dollars_per_point"], (int, float)) and v["dollars_per_point"] > 0}
+    except (AttributeError, KeyError, TypeError):
+        return {}
+
+
 def ledger_names(reg: Registry) -> dict[str, str | None]:
     """{registry key: the name its runs carry in the ledger}: the `[project] name` in the room.toml at its path, or None
     when it has none, because the dispatcher then records its runs with a NULL project. Two keys that resolve to one
@@ -153,7 +167,7 @@ def standings(ledger, reg: Registry, provider: str, now: float, transcripts: Pat
     until, lent = away_state(ledger, owner_share, win, now, transcripts)
     shares, owner_share, lent = away.apply(shares, owner_share, lent)
     mine = own_runs(ledger, reg, win, now, transcripts)
-    spent = pie.estimate_spend(readings, runs(ledger, win, now) + mine, now)
+    spent = pie.estimate_spend(readings, runs(ledger, win, now) + mine, now, per_point(ledger))
     own_last: dict = {}
     for r in mine:
         own_last[r["project"][0]] = max(own_last.get(r["project"][0], 0.0), r["ended_at"])

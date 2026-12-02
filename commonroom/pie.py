@@ -41,9 +41,17 @@ def _active(runs: list[dict], lo: float, hi: float, until: float) -> list[tuple[
     return found
 
 
-def _weights(active: list[tuple[dict, float]]) -> list[float]:
+def _per_point(per_point: dict, model) -> float | None:
+    """The dollars per point of the family named in `model` (a family name inside the model id), or None."""
+    found = [v for k, v in per_point.items() if k in (model or "")]
+    return found[0] if len(found) == 1 else None
+
+
+def _weights(active: list[tuple[dict, float]], per_point: dict | None = None) -> list[float]:
     """Each active run's part of one gap's growth: its expected cost inside the gap (cost rate x seconds of overlap)
-    when every active run has a cost, otherwise its seconds of overlap."""
+    when every active run has a cost, otherwise its seconds of overlap. With `per_point` ({model family: API dollars
+    per point of the meter}) and a weight for every active run's model family, each cost is divided by its family's
+    dollars per point, so it is the meter points the run used."""
     costs = []
     for run, seconds in active:
         cost, start, end = run.get("cost_usd"), run["started_at"], run.get("ended_at")
@@ -52,11 +60,15 @@ def _weights(active: list[tuple[dict, float]]) -> list[float]:
         costs.append(cost / (end - start) * seconds)
     else:
         if sum(costs) > 0:
+            if per_point:
+                dpp = [_per_point(per_point, run.get("model")) for run, _ in active]
+                if all(isinstance(d, (int, float)) and d > 0 for d in dpp):
+                    return [c / d for c, d in zip(costs, dpp)]
             return costs
     return [seconds for _, seconds in active]
 
 
-def estimate_spend(samples: list[dict], runs: list[dict], until: float) -> dict:
+def estimate_spend(samples: list[dict], runs: list[dict], until: float, per_point: dict | None = None) -> dict:
     """An ESTIMATE of how much of the weekly window each project spent. The meter is plan-wide, so this is inferred.
 
     `samples` are one provider's weekly readings, shaped as `Ledger.usage_history` returns them (`first_seen`,
@@ -71,7 +83,8 @@ def estimate_spend(samples: list[dict], runs: list[dict], until: float) -> dict:
     again from there. A reset between periods never counts. Each counted step happened between the last time the
     previous reading was seen (`observed_at`) and the first time the new one was (`first_seen`), and is shared among
     the runs active in that gap by their expected cost in it (cost rate x seconds of overlap) when every one has a cost,
-    otherwise by seconds of overlap. Growth with no run active is nobody's: it is the owner's own use. So the projects
+    otherwise by seconds of overlap. `per_point` ({family: API dollars per point}, optional) weighs each cost by its
+    model's use of the meter when every active run's family has one (commonroom#778). Growth with no run active is nobody's: it is the owner's own use. So the projects
     together never get more than the period grew. Returns {project: percent}, projects that spent nothing left out.
     """
     spent: dict = {}
@@ -94,7 +107,7 @@ def estimate_spend(samples: list[dict], runs: list[dict], until: float) -> dict:
         active = _active(ordered_runs, lo, hi, until)
         if not active:
             continue
-        weights = _weights(active)
+        weights = _weights(active, per_point)
         total = sum(weights)
         for (run, _), weight in zip(active, weights):
             spent[run["project"]] = spent.get(run["project"], 0.0) + growth * weight / total

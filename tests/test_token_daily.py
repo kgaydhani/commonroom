@@ -4,7 +4,7 @@ import os
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from threading import Barrier
 from unittest import mock
@@ -121,7 +121,7 @@ class DailyTokens(Setup):
             self.assertEqual(collect.call_count, 1)
             ds[1].collect_tokens(at(26))
             self.assertEqual(collect.call_count, 2)
-        self.assertEqual(self.logs, ["   tokens collect failed: RuntimeError: boom"] * 2)
+        self.assertEqual([l for l in self.logs if "weights" not in l], ["   tokens collect failed: RuntimeError: boom"] * 2)
 
     def test_a_failing_collector_is_logged_and_the_pass_goes_on(self):
         d = self.dispatcher(self.cfg())
@@ -178,6 +178,18 @@ class DailyWeights(Setup):
         with mock.patch.object(dispatch.tokens_mod, "collect", return_value={"added": 0}):
             d.collect_tokens(at(26, 8))
         self.assertEqual(len(self.lines()), 4)
+
+    def test_local_day_ahead_of_utc_leaves_one_line_per_utc_day_and_no_gap(self):
+        self.seed(10)
+        d = self.dispatcher(self.cfg())
+        utc = lambda day, h, m=0: datetime(2026, 11, day, h, m, tzinfo=timezone.utc).timestamp()
+        ahead = lambda t: time.gmtime(t + 3600)          # local time an hour ahead of UTC, as in summer
+        with mock.patch.object(dispatch.tokens_mod, "collect", return_value={"added": 0}),                 mock.patch.object(dispatch.time, "localtime", ahead):
+            for t in (utc(25, 22, 30), utc(25, 23, 30), utc(26, 12)):     # the middle pass is local the 26th, UTC the 25th
+                d.collect_tokens(t)
+        got = sorted((r["date"], r["meter"]) for r in self.lines())
+        self.assertEqual(got, [("2026-11-25", "five_hour"), ("2026-11-25", "seven_day"),
+                               ("2026-11-26", "five_hour"), ("2026-11-26", "seven_day")])
 
     def test_too_little_data_records_nothing_and_housekeeping_goes_on(self):
         self.seed(2)

@@ -32,6 +32,7 @@ rem any of it, and the block exits before cmd would read on. Keep comments out o
   start "" /b cmd /c ""%PY%" "%~dp0room.py" run --until-idle --provider claude --slot 2 >> "%LOGS%\heartbeat-claude2.log" 2>&1"
   start "" /b cmd /c ""%PY%" "%~dp0room.py" run --until-idle --provider claude --slot 3 >> "%LOGS%\heartbeat-claude3.log" 2>&1"
   if exist "%~dp0room.toml" start "" /b /d "%~dp0." cmd /c ""%PY%" "%~dp0room.py" run --until-idle --provider claude >> "%LOGS%\heartbeat-commonroom-claude.log" 2>&1"
+  if exist "%~dp0room.toml" start "" /b /d "%~dp0." cmd /c ""%PY%" "%~dp0room.py" run --until-idle --provider claude --slot 2 >> "%LOGS%\heartbeat-commonroom-claude2.log" 2>&1"
   if exist "%~dp0room.toml" start "" /b /d "%~dp0." cmd /c ""%PY%" "%~dp0room.py" run --until-idle --provider codex >> "%LOGS%\heartbeat-commonroom-codex.log" 2>&1"
   start "" /b cmd /c ""%PY%" "%~dp0room.py" housekeep >> "%LOGS%\heartbeat-housekeep.log" 2>&1"
   if exist "%~dp0room.toml" start "" /b /d "%~dp0." cmd /c ""%PY%" "%~dp0room.py" housekeep >> "%LOGS%\heartbeat-commonroom-housekeep.log" 2>&1"

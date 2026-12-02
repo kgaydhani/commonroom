@@ -3925,6 +3925,7 @@ class Dispatcher:
         """`room tokens collect` once per local day for the whole machine, not per project (commonroom#643). The day is
         claimed with an exclusive per-day file before the run, so concurrent project dispatchers sharing a home take
         one run between them (commonroom#664). Claims stay after failure: at most one attempt per day.
+        The weights fit is claimed separately, by UTC day, because it is dated by UTC (commonroom#685).
         Only for the room home this ledger lives in. A failure is logged as one line and never stops the pass."""
         if self.dry_run:
             return
@@ -3932,26 +3933,43 @@ class Dispatcher:
             home = Path(self.ledger.path).parent
             if home.resolve() != tokens_mod.rows_file().parent.resolve():
                 return
-            today, stamp = time.strftime("%Y-%m-%d", time.localtime(now)), home / "token-collect-day"
-            if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == today:
-                return
-            # Keep respecting the old date marker on upgrade, but only an atomic create grants a new day's run.
-            try:
-                with (home / f"token-collect-{today}").open("x", encoding="utf-8"):
-                    pass
-            except FileExistsError:
-                return
-            stamp.write_text(today + "\n", encoding="utf-8", newline="\n")
-            self.prune_token_claims(home, now)
-            result = tokens_mod.collect()
-            self.log(f"   tokens: added {result['added']} rows")
-            rows, kept = tokens_mod.read_rows(), 0
-            for meter in weights_mod.METERS:     # the day's fit rides the same claim; too little data records nothing
-                kept += weights_mod.record(weights_mod.fit(
-                    rows, self.ledger.usage_history("claude", meter, 0.0), meter, today=weights_mod._day(now)))
-            self.log(f"   weights: recorded {kept} fits")
+            self.collect_once(home, now)
+            self.fit_weights_once(home, now)
         except Exception as exc:
             self.log(f"   tokens collect failed: {type(exc).__name__}: {str(exc)[:200]}")
+
+    def collect_once(self, home: Path, now: float):
+        today, stamp = time.strftime("%Y-%m-%d", time.localtime(now)), home / "token-collect-day"
+        if stamp.exists() and stamp.read_text(encoding="utf-8").strip() == today:
+            return
+        # Keep respecting the old date marker on upgrade, but only an atomic create grants a new day's run.
+        try:
+            with (home / f"token-collect-{today}").open("x", encoding="utf-8"):
+                pass
+        except FileExistsError:
+            return
+        stamp.write_text(today + "\n", encoding="utf-8", newline="\n")
+        self.prune_token_claims(home, now)
+        result = tokens_mod.collect()
+        self.log(f"   tokens: added {result['added']} rows")
+
+    def fit_weights_once(self, home: Path, now: float):
+        """One fit a UTC day for the machine: claimed on its own `weights-fit-<UTC day>` file, so the fit's date and its
+        claim always agree, whatever the local zone (commonroom#685)."""
+        day = weights_mod._day(now)
+        try:
+            with (home / f"weights-fit-{day}").open("x", encoding="utf-8"):
+                pass
+        except FileExistsError:
+            return
+        cutoff = weights_mod._day(now - 3 * 86400)
+        for path in home.glob("weights-fit-????-??-??"):
+            if re.fullmatch(r"weights-fit-\d{4}-\d{2}-\d{2}", path.name) and path.name[len("weights-fit-"):] < cutoff:
+                path.unlink(missing_ok=True)
+        rows, kept = tokens_mod.read_rows(), 0
+        for meter in weights_mod.METERS:     # too little data records nothing
+            kept += weights_mod.record(weights_mod.fit(rows, self.ledger.usage_history("claude", meter, 0.0), meter, today=day))
+        self.log(f"   weights: recorded {kept} fits")
 
     def take_measure(self):
         """The project's `[measure]` reading, when one is due (commonroom#324). Never stops the pass."""
