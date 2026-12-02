@@ -5,11 +5,11 @@ import os
 import time
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from commonroom import config, dispatch, handshake, registry, steward, weights
+from commonroom import config, dispatch, handshake, person, registry, steward, weights
 from commonroom.ledger import Ledger
 from tests import notrials
 from tests.test_dispatch import FakeBoard, cfg_with
@@ -154,6 +154,25 @@ class Reach(unittest.TestCase):
                 self.assertEqual(digest.count(f["detail"]), 1)
             other = guest if d is host else host
             self.assertNotIn(before[other.project][0]["detail"], digest)
+
+    def test_a_stale_person_line_is_one_room_finding_and_the_file_is_untouched(self):
+        """commonroom#694: raised once for the room, not once per project; an old line is raised, a new one is not."""
+        host, guest = self.dispatchers
+        person.add("old fact", self.home, date.today().replace(year=date.today().year - 2))
+        person.add("new fact", self.home, date.today())
+        before = person.path(self.home).read_bytes()
+        with mock.patch.object(dispatch.Dispatcher, "collect_tokens"):
+            guest.housekeeping()
+            host.housekeeping()
+            guest.housekeeping()
+        stale = [f for f in self.ledger.findings(steward.METER_SCOPE) if f["invariant"] == "stale-person-line"]
+        self.assertEqual([f["number"] for f in stale], [1])
+        for d in self.dispatchers:
+            self.assertEqual([f for f in self.ledger.findings(d.project) if f["invariant"] == "stale-person-line"], [])
+            with mock.patch.object(handshake, "_self_sufficient", return_value=""):
+                digest = handshake.build_digest(self.reg, self.reg.projects[d.project], self.ledger)
+            self.assertEqual(digest.count(stale[0]["detail"]), 1)
+        self.assertEqual(person.path(self.home).read_bytes(), before)
 
     def test_legacy_heartbeat_host_reports_and_a_different_room_home_is_ignored(self):
         first, host = self.dispatchers
