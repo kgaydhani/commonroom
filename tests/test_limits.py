@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import time
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -210,6 +211,31 @@ class LimitsTest(unittest.TestCase):
 
 
 class MatcherTest(unittest.TestCase):
+    def test_powershell_logical_chains_match_grouped_commands(self):
+        rule = "PowerShell(git push:*)"
+        for command in ("$true -and (git push)", "$false -or (git push)",
+                        "$false -OR(($true -and (git push origin)))",
+                        "pwsh -Command '$true -and (git push)'"):
+            with self.subTest(command=command):
+                self.assertTrue(limits.matches(rule, "PowerShell", {"command": command}))
+        self.assertFalse(limits.matches(rule, "PowerShell", {"command": "Write-Host -or git push"}))
+        self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "echo -and (git push)"}))
+        self.assertTrue(limits.matches("PowerShell(Write-Host (Get-Date))", "PowerShell",
+                                       {"command": "Get-Location; Write-Host (Get-Date)"}))
+
+    def test_powershell_backtick_escapes_preserve_quoted_text(self):
+        rule = "PowerShell(git push:*)"
+        for command, blocked in (
+            ('Write-Host "a`"b"; git push', True),
+            ('Write-Host "a`"; git push; b"', False),
+            ('Write-Host "a`"b -or (git push)"', False),
+            ('Write-Host "`git push`!"', False),
+            ('Write-Host "a`"$(git push)b"', True),
+            ('Write-Host "a`$(git push)b"', False),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(limits.matches(rule, "PowerShell", {"command": command}), blocked)
+
     def test_windows_paths_compare_case_insensitively(self):
         rule = "Read(C:/Users/u/.ssh/**)"
         call = {"file_path": r"c:\users\u\.ssh\id_rsa"}
@@ -233,6 +259,26 @@ class MatcherTest(unittest.TestCase):
                     "bash -c 'echo $(git push)'"):
             self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
 
+    def test_wrapper_paths_with_backslashes_are_looked_into(self):
+        for cmd in (r'C:\Git\bin\bash.exe -c "git push"', r'"C:\Program Files\Git\bin\bash.exe" -c "git push"',
+                    r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -Command 'git push'"):
+            self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
+        self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": r'C:\Tools\tool.exe -c "git push"'}))
+        self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": r'C:\Git\bin\bash.exe -c "ls"'}))
+
+    def test_deep_or_unclosed_nesting_fails_closed_without_raising_or_quadratic_time(self):
+        for cmd in ("echo " + "$( " * 2000, "echo " + "$(echo " * 900 + "ls"):
+            start = time.monotonic()
+            self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}))
+            self.assertLess(time.monotonic() - start, 0.5)
+
+    def test_substitutions_inside_wrapper_payloads_do_not_cost_exponential_time(self):
+        for k in (20, 40, 200):
+            cmd = "bash -c echo $(" * k + "ls" + ")" * k
+            start = time.monotonic()
+            self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}))
+            self.assertLess(time.monotonic() - start, 1)
+
     def test_single_quoted_text_not_passed_to_a_shell_is_not_blocked(self):
         for cmd in ("echo '$(git push)'", "echo '`git push`'", "echo 'bash -c git push'", "echo bash -c 'ls'"):
             self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
@@ -246,7 +292,6 @@ class MatcherTest(unittest.TestCase):
         self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "git pushx"}))
 
     def test_deeply_nested_and_unclosed_substitutions_stay_fast(self):
-        import time
         rule = "Bash(git push:*)"
         nested = "$(" * 50 + "git push" + ")" * 50
         start = time.monotonic()
