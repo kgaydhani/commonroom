@@ -244,3 +244,13 @@ class MatcherTest(unittest.TestCase):
     def test_a_prefix_rule_matches_the_bare_command(self):
         self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": "git push"}))
         self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "git pushx"}))
+
+    def test_deeply_nested_and_unclosed_substitutions_stay_fast(self):
+        import time
+        rule = "Bash(git push:*)"
+        nested = "$(" * 50 + "git push" + ")" * 50
+        start = time.monotonic()
+        self.assertTrue(limits.matches(rule, "Bash", {"command": "echo " + nested}))
+        self.assertTrue(limits.matches(rule, "Bash", {"command": "echo $($($(git push)))"}))
+        self.assertFalse(limits.matches(rule, "Bash", {"command": "echo " + "$( " * 200}))
+        self.assertLess(time.monotonic() - start, 5)

@@ -123,7 +123,7 @@ def _substitutions(command: str) -> list[str]:
                 depth += (command[j] == "(") - (command[j] == ")")
                 j += 1
             out.append(command[i + 2:j - (1 if depth == 0 else 0)])
-            i += 2
+            i = j  # statements() recurses into the body, so nested ones are found there
             continue
         elif c == "`":
             j = i + 1
