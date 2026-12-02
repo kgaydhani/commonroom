@@ -3828,11 +3828,8 @@ class Dispatcher:
             except Exception as exc:
                 self.log(f"   steward: the question check failed: {exc}")
             try:   # an unreadable person file costs only this check
-                days = self.policy_overrides.get("person_stale_days", policy_mod.DEFAULTS["person_stale_days"])
                 lines = person_mod.load(Path(self.ledger.path).parent)
                 found += steward.person_size(lines)
-                found += steward.stale_person_lines(
-                    person_mod.stale(lines, datetime.date.fromtimestamp(now), days), days)
             except Exception as exc:
                 self.log(f"   steward: the person-file check failed: {exc}")
             try:   # an unreadable registry or inbox costs only this check, never the rest of the sweep
@@ -3867,6 +3864,12 @@ class Dispatcher:
             since = now - 3 * 86400
             history = weights_mod.read_history(home / weights_mod.FILENAME)
             found = []
+            try:   # the person file is room-wide: its stale lines are raised once here, not in every project (commonroom#694)
+                days = self.policy_overrides.get("person_stale_days", policy_mod.DEFAULTS["person_stale_days"])
+                found += steward.stale_person_lines(
+                    person_mod.stale(person_mod.load(home), datetime.date.fromtimestamp(now), days), days)
+            except Exception as exc:
+                self.log(f"   steward: the person-file check failed: {exc}")
             for meter in weights_mod.METERS:
                 found += steward.off_schedule_resets(self.ledger.usage_history("claude", meter, since), meter, since)
                 found += steward.odd_weights(history, meter)

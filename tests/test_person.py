@@ -126,10 +126,6 @@ class Command(unittest.TestCase):
             self.assertTrue((Path(tmp) / "person.md").exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class Stale(unittest.TestCase):
     """Old lines are flagged by the steward and never deleted (commonroom#574)."""
     def test_an_old_line_is_flagged_a_new_one_is_not_and_nothing_is_deleted(self):
@@ -180,3 +176,7 @@ class FromNote(unittest.TestCase):
                 self.assertEqual(cli.main(["person", "from-note", str(self.make(proj, "correction", "token = abcdef123456"))]), 1)
                 self.assertEqual(cli.main(["person", "from-note", str(Path(proj) / "inbox" / "gone.md")]), 1)
             self.assertEqual(person.load(Path(tmp)), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
