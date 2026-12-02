@@ -7,7 +7,7 @@ from datetime import date
 from pathlib import Path
 from unittest import mock
 
-from commonroom import dispatch, handshake, person, registry
+from commonroom import config, dispatch, handshake, person, registry
 from commonroom.ledger import Ledger
 from tests import notrials
 from tests.test_dispatch import FakeBoard, cfg_with, issue
@@ -84,6 +84,47 @@ class Sweep(unittest.TestCase):
                                 log=lambda *_: None, dry_run=True)
         d.housekeeping()
         self.assertEqual(self.ledger.findings("t"), [])
+
+    def test_each_overdue_question_has_one_sweep_owner(self):
+        home = Path(self.tmp.name)
+        projects = {}
+        dispatchers = []
+        for name in ("oak", "elm"):
+            root = home / (name + "-checkout")
+            root.mkdir()
+            ledger_name = name + "-board"
+            (root / "room.toml").write_text(f'[project]\nname = "{ledger_name}"\n', encoding="utf-8")
+            projects[name] = registry.Project(name, str(root), 10)
+            cfg = cfg_with(root)
+            cfg["project"]["name"] = ledger_name
+            dispatchers.append(dispatch.Dispatcher(cfg, self.ledger, board=FakeBoard([]), log=lambda *_: None))
+        # Write in beat order: the first configured project owns the home without a legacy host.
+        (home / registry.FILENAME).write_text(
+            "".join(f"[projects.{p.name}]\npath = '{Path(p.path).as_posix()}'\nshare = 10\n"
+                    for p in projects.values()), encoding="utf-8")
+
+        def question(origin, destination, due=2):
+            return self.ledger.add_route("session", origin, destination, "A test question", "message", at=1, due=due)
+
+        room_question = question(str(home / "elsewhere"), "unregistered")
+        oak_questions = [question("oak", "elm"), question("OAK-BOARD", "unregistered")]
+        elm_questions = [question("elm", "oak"), question("unregistered", "ELM"),
+                         question("unregistered", Path(projects["elm"].path).as_posix().upper())]
+        question("unregistered", "elm", due=None)
+        question("oak", "unregistered", due=10**12)
+
+        with mock.patch.dict(os.environ, {"COMMONROOM_HOME": str(home)}):
+            os.environ.pop(config.HOST_ENV, None)
+            for host_index in (0, 1):
+                if host_index:
+                    os.environ[config.HOST_ENV] = projects["elm"].path
+                for dispatcher in reversed(dispatchers):
+                    dispatcher.sweep([], [])
+                for index, (dispatcher, expected) in enumerate(zip(dispatchers, (oak_questions, elm_questions))):
+                    with self.subTest(host=host_index, project=dispatcher.project):
+                        ids = [f["number"] for f in self.ledger.findings(dispatcher.project)
+                               if f["invariant"] == "unanswered-question"]
+                        self.assertCountEqual(ids, expected + ([room_question] if index == host_index else []))
 
     def test_a_finding_that_stays_keeps_its_first_time(self):
         self.ledger.record_findings("t", [{"invariant": "unplaced", "number": 5, "detail": "a"}], now=100)
