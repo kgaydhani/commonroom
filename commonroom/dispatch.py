@@ -112,9 +112,13 @@ def ways_for(cfg: dict) -> dict[str, str]:
 BLOCKED_LINE = re.compile(r"^[ 	]*(?:Blocked:|BLOCKER).*$", re.M | re.I)   # as sandbox_suite_incomplete reads it
 
 
+NO_REASON = re.compile(r"[\s:.\-–—]*(?:none|n/a|na|nothing|nil|no)?[\s.\-–—]*", re.I)   # an empty or "none" reason is no reason
+
+
 def blocked_lines(text: str) -> list[str]:
     """The `Blocked:` / `BLOCKER` lines of a builder's report: the reason it gives for ending STATUS: BLOCKED."""
-    return [m.group(0).strip() for m in BLOCKED_LINE.finditer(text)]
+    lines = [m.group(0).strip() for m in BLOCKED_LINE.finditer(text)]
+    return [x for x in lines if not NO_REASON.fullmatch(re.sub(r"^(?:Blocked:|BLOCKER\w*:?)", "", x, flags=re.I))]
 
 
 def fenced(text: str) -> str:
@@ -4449,7 +4453,7 @@ class Dispatcher:
         text = result.final_text or ""
         return (self.pre_test and self._provider == "codex" and job.kind == "build" and job.role == "builder"
                 and bool(re.search(r"\bTESTS:\s*INCOMPLETE\b", text, re.I))
-                and not re.search(r"^[ \t]*(?:Blocked:|BLOCKER)", text, re.M | re.I))
+                and not blocked_lines(text))
 
     def publish_sandboxed_work(self, job: Job, worktree: Path, branch: str, result):
         """Codex's sandbox keeps .git read-only, so the room commits, pushes and opens the PR for its changes."""

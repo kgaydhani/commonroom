@@ -64,6 +64,13 @@ class CodexIncomplete(unittest.TestCase):
         status, _, _, published, _ = self.run_build(report=report)
         self.assertEqual((status, published), ("done", 1))
 
+    def test_blockers_none_line_does_not_stop_the_sandbox_publish(self):
+        d, _, job = self.dispatcher()
+        none = workers.WorkerResult(ok=True, final_text=REPORT.replace("STATUS:", "Blockers: none\nSTATUS:"))
+        real = workers.WorkerResult(ok=True, final_text=REPORT.replace("STATUS:", "Blocked: needs the owner's key\nSTATUS:"))
+        self.assertTrue(d.sandbox_suite_incomplete(job, none))
+        self.assertFalse(d.sandbox_suite_incomplete(job, real))
+
     def test_other_blocked_builds_keep_the_handoff(self):
         cases = [(False, REPORT, True), (True, REPORT, False),
                  (True, REPORT.replace("TESTS: INCOMPLETE", "TESTS: FAIL"), True)]

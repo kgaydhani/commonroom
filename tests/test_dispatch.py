@@ -2597,6 +2597,28 @@ class WithLedger(unittest.TestCase):
         self.assertEqual(status, "done")
         self.assertEqual({l["name"] for l in board.all_issues()[0]["labels"]}, {"role:builder", "status:review"})
 
+    def test_blocked_lines_ignore_none_reasons(self):
+        """commonroom#527: `Blockers: none` is not a reason; a real one still is."""
+        for none in ("Blockers: none", "BLOCKERS: n/a", "Blocked: nothing", "Blocked: -", "Blocked:", "BLOCKER None."):
+            self.assertEqual(dispatch.blocked_lines(f"x\n{none}\nSTATUS: BLOCKED"), [], none)
+        for real in ("Blocked: needs the owner's key", "BLOCKER missing input", "BLOCKERS: missing input"):
+            self.assertEqual(dispatch.blocked_lines(f"x\n{real}"), [real])
+
+    def test_pushed_build_with_blockers_none_goes_to_review(self):
+        """commonroom#527: a pushed build ending BLOCKED with `Blockers: none` is sent to review, not escalated."""
+        work = issue(527, ["status:in-progress", "role:builder"])
+        fake = LabelBoard([work], prs=[{"number": 5, "headRefName": "i527-x"}], details={})
+        fake.ready_pr = lambda n: None
+        fake.pr_for_branch = lambda branch: owned({"number": 5, "state": "OPEN", "isDraft": True}, pr=True)
+        d = dispatch.Dispatcher(cfg_with(self.tmp.name), self.ledger, board=fake, log=lambda *_: None)
+        d._provider = "claude"
+        d.remote_head = lambda branch: "new"
+        job = dispatch.Job("build", "builder", issue=work, reason="ready")
+        text = "Pushed.\nBlockers: none\nSTATUS: BLOCKED"
+        status, outputs, _ = d.assess(job, "i527-x", "old", "", workers.WorkerResult(ok=True, final_text=text))
+        self.assertEqual(status, "done")
+        self.assertEqual(outputs, [{"kind": "pr", "ref": "PR #5 (to review: no Blocked: line)"}])
+
     def test_pushed_build_ending_blocked_without_a_reason_goes_to_review(self):
         """commonroom#515: no `Blocked:` line means nothing blocks it; the room says so once and the reviewer takes it."""
         for provider in ("claude", "codex"):
