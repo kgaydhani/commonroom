@@ -55,6 +55,19 @@ class PersonFile(unittest.TestCase):
             person.add(text, self.home, DAY)
         self.assertEqual(len(person.load(self.home)), 3)
 
+    def test_long_paths_and_urls_are_accepted(self):
+        for text in ("Repo at D:/Dev/gamemirage/docs/environment/something_long_here",
+                     "Notes live at https://example.com/some/long/folder/path/to/the-notes",
+                     "Vault is /home/someone/documents/vault_one/projects/current_work"):
+            person.add(text, self.home, DAY)
+        self.assertEqual(len(person.load(self.home)), 3)
+
+    def test_long_tokens_with_slashes_or_plus_are_still_refused(self):
+        for text in ("x" * 45, "key " + "aB3dE5gH7jK9" * 4, "blob " + "aB3dE5+gH7jK9/mN" * 3,
+                     "at /tmp/" + "aB3dE5gH7jK9mN2p" * 3):
+            with self.subTest(text=text), self.assertRaisesRegex(person.PersonError, "looks like"):
+                person.add(text, self.home, DAY)
+
     def test_empty_line_and_bad_remove_are_refused(self):
         with self.assertRaises(person.PersonError):
             person.add("   ", self.home, DAY)
