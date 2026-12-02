@@ -188,9 +188,12 @@ function render(d) {
   };
   if (L.error) el("p", `The layer section can't be built: ${L.error}`, "bad", ly);
   else {
-    const r = L.routes, o = L.offers, p = L.person;
+    const r = L.routes, o = L.offers, p = L.person, f = L.findings;
     fig(r.total === 0 ? "No routes made today." : `Routes made today: ${r.total}${r.undone ? " (+" + r.undone + " undone)" : ""}: ${(r.to || []).map(x => `${x.count} to ${x.place} (${x.how})`).join(", ")}.`, r);
     fig(`Sessions offered a fresh start today: ${o.offered}. Whether they took it: not yet recorded.`, o);
+    if (f) {
+      fig(f.received === 0 ? "No findings received in the last 7 days." : `Findings received in the last 7 days: ${f.received}. Led to a change (an issue closed with a merged PR): ${f.led_to_change === null ? "unknown" : f.led_to_change}.${f.note ? " " + f.note : ""}`, f);
+    }
     fig(p.lines === 0 ? "The person file is empty." : `Person file: ${p.lines} of ${p.max_lines} lines, about ${p.tokens} of ${p.max_tokens} tokens; oldest line ${p.oldest ? p.oldest + " (" + p.oldest_days + " days old)" : "undated"}.`, p);
   }
 

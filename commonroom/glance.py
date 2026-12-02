@@ -69,7 +69,38 @@ def _person(now: float) -> dict:
                    "oldest_days": (date.fromtimestamp(now) - oldest).days if oldest else None}
 
 
-def layer(ledger, now: float | None = None) -> dict:
+WEEK = 7 * 86400
+
+
+def _findings(ledger, now: float, landed) -> dict:
+    """Room findings received in the last 7 days, and how many became or joined an issue that has since closed with a
+    merged PR. `landed()` returns the issue numbers GitHub says a merged PR closed, or None when it can't be read."""
+    since = now - WEEK
+    base = {"how": "Counted from the ledger's room findings (one row each time a session ran `room finding`) received in the "
+                   "last 7 days. A finding counts as leading to a change when the director recorded it as a new or attached "
+                   "issue, and a merged PR closed that issue.",
+            "leaves_out": "Findings the director closed with a reason, findings older than 7 days, and steward findings, "
+                          "which are counted elsewhere."}
+    try:
+        rows = [r for r in ledger.room_findings(pending=False) if r["at"] >= since]
+    except Exception:
+        return base | {"error": "the ledger's findings could not be read", "received": None, "led_to_change": None}
+    issues = {r["issue"] for r in rows if r["issue"] and r["outcome"] in ("created", "attached")}
+    done = None
+    if landed is not None:
+        try:
+            done = landed()
+        except Exception:
+            done = None
+    changed = None if done is None else sum(1 for r in rows if r["issue"] in done and r["outcome"] in ("created", "attached"))
+    out = base | {"since": since, "received": len(rows), "led_to_change": changed, "with_issue": len(issues)}
+    if changed is None and issues:
+        out["note"] = "GitHub could not be read, so how many led to a change is unknown."
+    return out
+
+
+def layer(ledger, now: float | None = None, landed=None) -> dict:
     now = time.time() if now is None else now
     since = day_start(now)
-    return {"since": since, "routes": _routes(ledger, since), "offers": _offers(since), "person": _person(now)}
+    return {"since": since, "routes": _routes(ledger, since), "offers": _offers(since), "person": _person(now),
+            "findings": _findings(ledger, now, landed)}
