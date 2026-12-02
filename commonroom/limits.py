@@ -135,29 +135,45 @@ def _substitutions(command: str) -> list[str]:
     return out
 
 
+_FIRST = re.compile(r"""\s*("[^"]*"|'[^']*'|\S+)(.*)""", re.S)
+MAX_DEPTH = 256  # nested $(...), backtick and wrapper levels; deeper is refused (TooDeep), never run through
+
+
+class TooDeep(Exception):
+    """A command nests substitutions or shell wrappers past MAX_DEPTH: the matcher treats it as matching."""
+
+
 def _wrapped(statement: str) -> str | None:
     """The command string a `bash -c` / `pwsh -Command` style wrapper runs, if this statement is one."""
+    m = _FIRST.fullmatch(statement)
+    if not m:
+        return None
+    # the program is read without shlex, which would drop the backslashes of a Windows path to bash.exe
+    program = m.group(1).strip("\"'")
+    if re.sub(r"\.exe$", "", re.split(r"[/\\]", program)[-1].lower()) not in _SHELLS:
+        return None
     try:
-        tokens = shlex.split(statement)
+        tokens = shlex.split(m.group(2))
     except ValueError:
         return None
-    if not tokens or re.sub(r"\.exe$", "", re.split(r"[/\\]", tokens[0])[-1].lower()) not in _SHELLS:
-        return None
-    for k, token in enumerate(tokens[1:], 1):
+    for k, token in enumerate(tokens):
         if token.lower() in _COMMAND_FLAGS and k + 1 < len(tokens):
             return " ".join(tokens[k + 1:])
     return None
 
 
-def statements(command: str) -> list[str]:
-    """Statements of a command, including those inside $(...), backticks and shell wrappers."""
+def statements(command: str, _depth: int = 0) -> list[str]:
+    """Statements of a command, including those inside $(...), backticks and shell wrappers.
+    Raises TooDeep past MAX_DEPTH levels, which also bounds the work for unclosed nesting."""
+    if _depth > MAX_DEPTH:
+        raise TooDeep
     out = _split(command)
     for inner in _substitutions(command):
-        out.extend(statements(inner))
+        out.extend(statements(inner, _depth + 1))
     for stmt in _split(command):
         payload = _wrapped(stmt)
         if payload:
-            out.extend(statements(payload))
+            out.extend(statements(payload, _depth + 1))
     return out
 
 
@@ -209,7 +225,13 @@ def matches(rule: str, tool: str, tool_input: dict) -> bool:
         command = tool_input.get("command")
         if not isinstance(command, str):
             return False
-        return spec is None or any(_glob(spec, c, False) for c in [command.strip(), *statements(command)])
+        if spec is None:
+            return True
+        try:
+            parts = statements(command)
+        except TooDeep:
+            return True   # fail closed: too deeply nested to read
+        return any(_glob(spec, c, False) for c in [command.strip(), *parts])
     if spec is None:
         return True
     target = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path")
