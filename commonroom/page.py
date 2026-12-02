@@ -310,7 +310,7 @@ def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts:
     except Exception:
         routes = []
     try:
-        layer = glance.layer(ledger, now, landed)
+        layer = glance.layer(ledger, now, landed, reg, transcripts)
     except Exception as e:
         layer = {"error": str(e)}
     return {"now": now, "routes": routes, "layer": layer, "weekly_activity": _weekly_activity(ledger, cfg, reg, names, now), "limits": limits.in_force(ledger.path.parent),

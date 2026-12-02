@@ -67,7 +67,7 @@ class Glance(unittest.TestCase):
         d = page.page_state(self.ledger, cfg_with(self.home), time.time())
         json.dumps(d)
         self.assertEqual(d["layer"]["routes"]["total"], 1)
-        self.assertEqual(set(d["layer"]), {"since", "routes", "offers", "person", "findings"})
+        self.assertEqual(set(d["layer"]), {"since", "routes", "offers", "person", "findings", "carried"})
 
     def _finding(self, age_days, outcome=None, issue=None):
         n = self.ledger.add_room_finding("D:/scratch/nowhere", "a gap", None)
