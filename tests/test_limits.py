@@ -227,6 +227,16 @@ class MatcherTest(unittest.TestCase):
         for cmd in ("echo 'cd x && git push origin'", 'echo "a; git push"', "git commit -m 'no git push | here'"):
             self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
 
+    def test_substitutions_and_shell_wrappers_are_looked_into(self):
+        for cmd in ("echo $(git push)", "echo `git push`", 'echo "x $(cd a && git push)"', "bash -c 'git push'",
+                    'sh -c "git push origin"', 'pwsh -Command "git push"', "bash -lc 'ls; git push'",
+                    "bash -c 'echo $(git push)'"):
+            self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
+
+    def test_single_quoted_text_not_passed_to_a_shell_is_not_blocked(self):
+        for cmd in ("echo '$(git push)'", "echo '`git push`'", "echo 'bash -c git push'", "echo bash -c 'ls'"):
+            self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
+
     def test_plain_commands_match_as_before(self):
         self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": "git push origin"}))
         self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "git status"}))

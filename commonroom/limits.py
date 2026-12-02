@@ -3,6 +3,7 @@ from pathlib import Path
 import json
 import os
 import re
+import shlex
 
 FILENAME = "limits.txt"
 TEMPLATE = Path(__file__).parent / "ways" / "templates" / FILENAME
@@ -98,7 +99,69 @@ def _case_insensitive() -> bool:
     return os.name == "nt"
 
 
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell"}
+_COMMAND_FLAGS = {"-c", "-lc", "-ic", "-command", "-c:", "-commandwithargs"}
+
+
+def _substitutions(command: str) -> list[str]:
+    """Bodies of $(...) and backtick substitutions that the shell would run (not inside single quotes)."""
+    out, quote, i, n = [], None, 0, len(command)
+    while i < n:
+        c = command[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote == "'":
+            quote = None if c == "'" else quote
+        elif c == "'" and quote is None:
+            quote = "'"
+        elif c == '"':
+            quote = None if quote == '"' else '"'
+        elif c == "$" and command[i + 1:i + 2] == "(":
+            depth, j = 1, i + 2
+            while j < n and depth:
+                depth += (command[j] == "(") - (command[j] == ")")
+                j += 1
+            out.append(command[i + 2:j - (1 if depth == 0 else 0)])
+            i += 2
+            continue
+        elif c == "`":
+            j = i + 1
+            while j < n and command[j] != "`":
+                j += 2 if command[j] == "\\" else 1
+            out.append(command[i + 1:j])
+            i = j
+        i += 1
+    return out
+
+
+def _wrapped(statement: str) -> str | None:
+    """The command string a `bash -c` / `pwsh -Command` style wrapper runs, if this statement is one."""
+    try:
+        tokens = shlex.split(statement)
+    except ValueError:
+        return None
+    if not tokens or re.sub(r"\.exe$", "", re.split(r"[/\\]", tokens[0])[-1].lower()) not in _SHELLS:
+        return None
+    for k, token in enumerate(tokens[1:], 1):
+        if token.lower() in _COMMAND_FLAGS and k + 1 < len(tokens):
+            return " ".join(tokens[k + 1:])
+    return None
+
+
 def statements(command: str) -> list[str]:
+    """Statements of a command, including those inside $(...), backticks and shell wrappers."""
+    out = _split(command)
+    for inner in _substitutions(command):
+        out.extend(statements(inner))
+    for stmt in _split(command):
+        payload = _wrapped(stmt)
+        if payload:
+            out.extend(statements(payload))
+    return out
+
+
+def _split(command: str) -> list[str]:
     """The statements of a shell command, split on && || ; | & and newlines outside quotes."""
     out, cur, quote, i = [], [], None, 0
     while i < len(command):
