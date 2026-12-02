@@ -1,7 +1,7 @@
 {
   "statusLine": {
     "type": "command",
-    "command": "python D:/Dev/commonroom/room.py tap"
+    "command": "python \"${CLAUDE_PROJECT_DIR:-.}/room.py\" tap"
   },
   "hooks": {
     "SessionStart": [
