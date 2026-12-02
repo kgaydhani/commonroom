@@ -3821,11 +3821,6 @@ class Dispatcher:
                 [services.command_key(c) for c in (self.cfg.get("heartbeat") or {}).get("commands") or []])
             found += steward.trial_final(trials_mod.report(
                 TRIALS_FILE, self.ledger.runs_since(self.project, now - 400 * 86400), now, only_active=True))
-            try:   # an unreadable route table costs only this check
-                found += steward.overdue_questions([r for r in self.ledger.overdue_questions(now)
-                                                    if self.project in (r["from_place"], r["to_place"])], now)
-            except Exception as exc:
-                self.log(f"   steward: the question check failed: {exc}")
             try:   # an unreadable person file costs only this check
                 days = self.policy_overrides.get("person_stale_days", policy_mod.DEFAULTS["person_stale_days"])
                 lines = person_mod.load(Path(self.ledger.path).parent)
@@ -3837,6 +3832,7 @@ class Dispatcher:
             try:   # an unreadable registry or inbox costs only this check, never the rest of the sweep
                 home = Path(self.ledger.path).parent
                 reg = registry_mod.load(home / registry_mod.FILENAME, check=False)   # the ledger's own home
+                found += self.sweep_questions(home, reg, now)
                 self.sweep_meters(home, reg, now)
                 mine = handshake.project_named(reg, self.project)
                 if mine is not None:   # a project not in the registry has no inbox to check
@@ -3851,17 +3847,46 @@ class Dispatcher:
         except Exception as exc:
             self.log(f"   steward sweep failed: {exc}")
 
-    def sweep_meters(self, home: Path, reg: registry_mod.Registry, now: float):
+    def sweep_questions(self, home: Path, reg: registry_mod.Registry, now: float) -> list[dict]:
+        """The asking project owns follow-up, then the destination, then the room-home steward."""
+        try:
+            overdue = self.ledger.overdue_questions(now)
+            if not overdue:
+                return []
+            projects = {}
+            for project in reg.projects.values():
+                if not isinstance(project.path, str) or not project.path:
+                    continue
+                name = handshake.ledger_name(project)
+                for alias in (project.name, name, os.path.abspath(project.path)):
+                    projects.setdefault(os.path.normpath(alias).casefold(), name)
+            owns_home = self.owns_steward_home(home, reg)
+            mine = []
+            for row in overdue:
+                owner = next((projects[key] for place in (row["from_place"], row["to_place"])
+                              if place and (key := os.path.normpath(place).casefold()) in projects), None)
+                is_mine = owns_home if owner is None else owner == self.project
+                if is_mine:
+                    mine.append(row)
+            return steward.overdue_questions(mine, now)
+        except Exception as exc:
+            self.log(f"   steward: the question check failed: {exc}")
+            return []
+
+    def owns_steward_home(self, home: Path, reg: registry_mod.Registry) -> bool:
         """The heartbeat host or the first configured project in a registry beat reports for the room home.
         A standalone dispatcher with no registry reports directly into the same home-wide findings."""
+        if not self.root or home.resolve() != tokens_mod.rows_file().parent.resolve():
+            return False
+        host = os.environ.get(config_mod.HOST_ENV)
+        if not host:
+            host = next((p.path for p in reg.projects.values()
+                         if isinstance(p.path, str) and handshake.room_toml(p)), self.root)
+        return self.root.resolve() == Path(host).resolve()
+
+    def sweep_meters(self, home: Path, reg: registry_mod.Registry, now: float):
         try:
-            if not self.root or home.resolve() != tokens_mod.rows_file().parent.resolve():
-                return
-            host = os.environ.get(config_mod.HOST_ENV)
-            if not host:
-                host = next((p.path for p in reg.projects.values()
-                             if isinstance(p.path, str) and handshake.room_toml(p)), self.root)
-            if self.root.resolve() != Path(host).resolve():
+            if not self.owns_steward_home(home, reg):
                 return
             since = now - 3 * 86400
             history = weights_mod.read_history(home / weights_mod.FILENAME)
