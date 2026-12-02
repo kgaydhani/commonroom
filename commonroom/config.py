@@ -5,7 +5,7 @@ import copy
 import os
 import re
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 DEFAULTS = {
     # `board`: where the project's items live. "github" (the default) is its repo's issues; "local" keeps them in files in the
@@ -148,6 +148,7 @@ def load(path: Path | None = None, follow_host: bool = True) -> dict:
     cfg = merge(DEFAULTS, data) | {"_path": str(path), "_root": str(Path(path).parent)}
     approve(cfg, path)
     board_kind(cfg, path)
+    dispatch_hold(cfg, path)
     host = (cfg.get("share") or {}).get("host")
     if cfg.get("share") and os.environ.get(HOST_ENV):
         host = cfg["share"]["host"] = os.environ[HOST_ENV]
@@ -171,6 +172,7 @@ def load_text(text: str) -> dict:
     cfg = merge(DEFAULTS, tomllib.loads(text))
     approve(cfg)
     board_kind(cfg)
+    dispatch_hold(cfg)
     return cfg
 
 
@@ -199,6 +201,26 @@ def board_kind(cfg: dict, path: Path | str | None = None) -> str:
         where = f"{path}: " if path else ""
         raise ConfigError(f"{where}[project] board = {value!r} is not one of {', '.join(repr(b) for b in BOARDS)}")
     return value
+
+
+def dispatch_hold(cfg: dict, path: Path | str | None = None) -> None:
+    """`[dispatch] hold_while` (a list of relative paths with no `..`) and `hold_while_max_hours` (a positive number)
+    (commonroom#738). Anything else is a ConfigError naming the key."""
+    where = f"{path}: " if path else ""
+    settings = cfg.get("dispatch") or {}
+    paths = settings.get("hold_while", [])
+    if not isinstance(paths, list):
+        raise ConfigError(f"{where}[dispatch] hold_while = {paths!r} must be a list of paths relative to the project root")
+    for item in paths:
+        if not isinstance(item, str) or not item:
+            raise ConfigError(f"{where}[dispatch] hold_while has {item!r}: each entry must be a non-empty path string")
+        for kind in (PurePosixPath, PureWindowsPath):
+            parts = kind(item)
+            if parts.anchor or parts.drive or ".." in parts.parts:
+                raise ConfigError(f"{where}[dispatch] hold_while has {item!r}: paths must be relative to the project root, with no '..'")
+    hours = settings.get("hold_while_max_hours", 6)
+    if isinstance(hours, bool) or not isinstance(hours, (int, float)) or not hours > 0:
+        raise ConfigError(f"{where}[dispatch] hold_while_max_hours = {hours!r} must be a positive number")
 
 
 def owner(cfg: dict) -> str:
