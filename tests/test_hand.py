@@ -109,5 +109,29 @@ class Hand(Room):
         self.assertNotIn("Handed", plain)
 
 
+class Skeleton(Hand):
+    PARTS = ("## His words", "## Where to look", "## Prepare first", "## Tools", "## Bounds", "## Your context")
+
+    def test_skeleton_has_the_six_parts_and_his_words_as_typed(self):
+        words = "Get ready for Friday.\n  - my list, as typed"
+        code, out, err = self.room("hand", "--from", "desk", "--to", "codex", "--skeleton", "--private", "Diary", "alpha", words)
+        self.assertEqual(code, 0, err)
+        text = self.inbox()[0].read_text(encoding="utf-8")
+        positions = [text.index(part) for part in self.PARTS]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn(words, text)
+        self.assertIn("The private folders are Diary.", text)
+        self.assertNotRegex(text, r"\{\{")
+
+    def test_skeleton_carries_no_prohibitions(self):
+        self.assertNotRegex(handshake.BRIEF, r"(?i)(never|don't|do not|must not|must never|avoid|forbidden)")
+
+    def test_without_the_flag_the_brief_is_unchanged(self):
+        self.give("plain brief")
+        text = self.inbox()[0].read_text(encoding="utf-8")
+        self.assertIn("plain brief", text)
+        self.assertNotIn("## Prepare first", text)
+
+
 if __name__ == "__main__":
     unittest.main()
