@@ -76,7 +76,7 @@ His words, to a session that had done another place's craft on its own: "my prob
 
 **5. One home session, kept light, in place of one chat.** A place that is no project: the folder he opens to talk about anything. It holds the map and the person file and no project work, so it stays small and can be replaced at any time. *Differs from his line:* one long chat is the most expensive pattern in his own usage and the one that loses most. If the vendor's coordinator grows to cover local folders, the home session is dropped and the map stays.
 
-**6. Sessions end on purpose.** The cold-return and compaction offers are built. They start working everywhere once the hooks do. One more notice is worth having: a session that has lived for days or wandered across several places is told so once, with a brief ready. It is always an offer.
+**6. Sessions end on purpose.** The cold-return and compaction offers are built. They start working everywhere once the hooks do. One more notice is worth having: a session that has lived for days or wandered across several places is told so once, with a brief ready. It is always an offer. Subfolders of a registered project, Git checkout or saved place count with their root. Linked worktrees count with their main checkout.
 
 **7. A few hard limits, in the vendor's own mechanism.** With permissions bypassed, instructions stop nothing. A short, readable list of what must never happen is installed as deny rules, which hold in every mode, plus the existing command guard extended from workers to his own sessions and to Codex. The list is his and he can edit it. This is the one place the layer blocks anything, and the test for axiom A0 changes to say so.
 
