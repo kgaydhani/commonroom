@@ -210,6 +210,31 @@ class LimitsTest(unittest.TestCase):
 
 
 class MatcherTest(unittest.TestCase):
+    def test_powershell_logical_chains_match_grouped_commands(self):
+        rule = "PowerShell(git push:*)"
+        for command in ("$true -and (git push)", "$false -or (git push)",
+                        "$false -OR(($true -and (git push origin)))",
+                        "pwsh -Command '$true -and (git push)'"):
+            with self.subTest(command=command):
+                self.assertTrue(limits.matches(rule, "PowerShell", {"command": command}))
+        self.assertFalse(limits.matches(rule, "PowerShell", {"command": "Write-Host -or git push"}))
+        self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "echo -and (git push)"}))
+        self.assertTrue(limits.matches("PowerShell(Write-Host (Get-Date))", "PowerShell",
+                                       {"command": "Get-Location; Write-Host (Get-Date)"}))
+
+    def test_powershell_backtick_escapes_preserve_quoted_text(self):
+        rule = "PowerShell(git push:*)"
+        for command, blocked in (
+            ('Write-Host "a`"b"; git push', True),
+            ('Write-Host "a`"; git push; b"', False),
+            ('Write-Host "a`"b -or (git push)"', False),
+            ('Write-Host "`git push`!"', False),
+            ('Write-Host "a`"$(git push)b"', True),
+            ('Write-Host "a`$(git push)b"', False),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(limits.matches(rule, "PowerShell", {"command": command}), blocked)
+
     def test_windows_paths_compare_case_insensitively(self):
         rule = "Read(C:/Users/u/.ssh/**)"
         call = {"file_path": r"c:\users\u\.ssh\id_rsa"}

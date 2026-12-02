@@ -99,16 +99,19 @@ def _case_insensitive() -> bool:
     return os.name == "nt"
 
 
-_SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell"}
+_POWERSHELLS = {"pwsh", "powershell"}
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"} | _POWERSHELLS
 _COMMAND_FLAGS = {"-c", "-lc", "-ic", "-command", "-c:", "-commandwithargs"}
+_PS_LOGICAL = re.compile(r"(?<![^\s()])-(?:and|or)(?=\s*\$?\()", re.I)
 
 
-def _substitutions(command: str) -> list[str]:
-    """Bodies of $(...) and backtick substitutions that the shell would run (not inside single quotes)."""
+def _substitutions(command: str, powershell: bool) -> list[str]:
+    """Bodies of $(...) and Bash backtick substitutions outside single quotes."""
     out, quote, i, n = [], None, 0, len(command)
+    escape = "`" if powershell else "\\"
     while i < n:
         c = command[i]
-        if c == "\\" and quote != "'":
+        if c == escape and quote != "'":
             i += 2
             continue
         if quote == "'":
@@ -135,40 +138,53 @@ def _substitutions(command: str) -> list[str]:
     return out
 
 
-def _wrapped(statement: str) -> str | None:
+def _wrapped(statement: str) -> tuple[str, bool] | None:
     """The command string a `bash -c` / `pwsh -Command` style wrapper runs, if this statement is one."""
     try:
         tokens = shlex.split(statement)
     except ValueError:
         return None
-    if not tokens or re.sub(r"\.exe$", "", re.split(r"[/\\]", tokens[0])[-1].lower()) not in _SHELLS:
+    if not tokens:
+        return None
+    shell = re.sub(r"\.exe$", "", re.split(r"[/\\]", tokens[0])[-1].lower())
+    if shell not in _SHELLS:
         return None
     for k, token in enumerate(tokens[1:], 1):
         if token.lower() in _COMMAND_FLAGS and k + 1 < len(tokens):
-            return " ".join(tokens[k + 1:])
+            return " ".join(tokens[k + 1:]), shell in _POWERSHELLS
     return None
 
 
-def statements(command: str) -> list[str]:
+def statements(command: str, *, powershell: bool = False) -> list[str]:
     """Statements of a command, including those inside $(...), backticks and shell wrappers."""
-    out = _split(command)
-    for inner in _substitutions(command):
-        out.extend(statements(inner))
-    for stmt in _split(command):
-        payload = _wrapped(stmt)
-        if payload:
-            out.extend(statements(payload))
+    parts = _split(command, powershell)
+    if powershell:
+        # Keep full statements matchable even when their arguments contain expression groups.
+        parts = list(dict.fromkeys([*parts, *_split(command, powershell, expressions=True)]))
+    out = parts.copy()
+    for inner in _substitutions(command, powershell):
+        out.extend(statements(inner, powershell=powershell))
+    for stmt in parts:
+        wrapped = _wrapped(stmt)
+        if wrapped:
+            payload, inner_powershell = wrapped
+            out.extend(statements(payload, powershell=inner_powershell))
     return out
 
 
-def _split(command: str) -> list[str]:
-    """The statements of a shell command, split on && || ; | & and newlines outside quotes."""
+def _split(command: str, powershell: bool, *, expressions: bool = False) -> list[str]:
+    """Split outside quotes, optionally looking inside PowerShell expressions."""
     out, cur, quote, i = [], [], None, 0
+    separators = ";|&\n()" if expressions else ";|&\n"
     while i < len(command):
         c = command[i]
+        if powershell and c == "`" and quote != "'" and i + 1 < len(command):
+            cur.extend(command[i:i + 2])
+            i += 2
+            continue
         if quote:
             cur.append(c)
-            if c == "\\" and quote == '"' and i + 1 < len(command):
+            if not powershell and c == "\\" and quote == '"' and i + 1 < len(command):
                 i += 1
                 cur.append(command[i])
             elif c == quote:
@@ -176,9 +192,14 @@ def _split(command: str) -> list[str]:
         elif c in "'\"":
             quote = c
             cur.append(c)
-        elif c in ";|&\n":
+        elif c in separators:
             out.append("".join(cur))
             cur = []
+        elif expressions and c == "-" and (logical := _PS_LOGICAL.match(command, i)):
+            out.append("".join(cur))
+            cur = []
+            i = logical.end()
+            continue
         else:
             cur.append(c)
         i += 1
@@ -209,7 +230,8 @@ def matches(rule: str, tool: str, tool_input: dict) -> bool:
         command = tool_input.get("command")
         if not isinstance(command, str):
             return False
-        return spec is None or any(_glob(spec, c, False) for c in [command.strip(), *statements(command)])
+        return spec is None or any(_glob(spec, c, False) for c in
+                                   [command.strip(), *statements(command, powershell=tool == "PowerShell")])
     if spec is None:
         return True
     target = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path")
