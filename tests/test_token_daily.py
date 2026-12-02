@@ -47,6 +47,25 @@ class DailyTokens(Setup):
             self.assertEqual(collect.call_count, 2)
         self.assertEqual((self.home / "token-collect-day").read_text(), "2026-11-26\n")
 
+    def test_old_claims_are_pruned_and_recent_ones_stay(self):
+        for day in ("2026-11-01", "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25"):
+            (self.home / f"token-collect-{day}").write_text("", encoding="utf-8")
+        (self.home / "token-collect-day").write_text("2026-11-25\n", encoding="utf-8", newline="\n")
+        d = self.dispatcher(self.cfg())
+        with mock.patch.object(dispatch.tokens_mod, "collect", return_value={"added": 0}):
+            d.collect_tokens(at(26))
+        self.assertEqual(sorted(p.name for p in self.home.glob("token-collect-2026-*")),
+                         ["token-collect-2026-11-23", "token-collect-2026-11-24", "token-collect-2026-11-25",
+                          "token-collect-2026-11-26"])
+
+    def test_prune_failure_is_logged_and_collect_still_runs(self):
+        d = self.dispatcher(self.cfg())
+        with mock.patch.object(dispatch.tokens_mod, "collect", return_value={"added": 0}) as collect, \
+                mock.patch.object(Path, "glob", side_effect=OSError("boom")):
+            d.collect_tokens(at(26))
+        self.assertEqual(collect.call_count, 1)
+        self.assertTrue(any("pruning old claims failed" in l for l in self.logs))
+
     def test_several_projects_give_one_run_a_day(self):
         ds = [self.dispatcher(self.cfg(n)) for n in ("alpha", "beta", "gamma")]
         with mock.patch.object(dispatch.tokens_mod, "collect", return_value={"added": 0}) as collect:
