@@ -4453,7 +4453,7 @@ class Dispatcher:
         text = result.final_text or ""
         return (self.pre_test and self._provider == "codex" and job.kind == "build" and job.role == "builder"
                 and bool(re.search(r"\bTESTS:\s*INCOMPLETE\b", text, re.I))
-                and not re.search(r"^[ \t]*(?:Blocked:|BLOCKER)", text, re.M | re.I))
+                and not blocked_lines(text))
 
     def publish_sandboxed_work(self, job: Job, worktree: Path, branch: str, result):
         """Codex's sandbox keeps .git read-only, so the room commits, pushes and opens the PR for its changes."""
