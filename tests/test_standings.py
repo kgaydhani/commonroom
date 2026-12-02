@@ -78,6 +78,40 @@ class Room(unittest.TestCase):
         return {s.name: round(s.spent, 6) for s in report.rows}
 
 
+class PerPoint(Room):
+    def fits(self, text):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "weights-history.jsonl").write_text(text, encoding="utf-8", newline="\n")
+
+    def two_models(self):
+        now = self.now
+        self.add_run("alpha-site", now - 3 * H, now - 2 * H, cost=1, model="claude-fable-5-1")
+        self.add_run("beta-site", now - 3 * H, now - 2 * H, cost=1, model="claude-opus-5")
+        for at, pct in ((now - 3 * H, 10), (now - 2 * H, 16)):
+            self.reading(at, pct)
+
+    def row(self, date, meter, fable, opus):
+        m = {"fable": {"dollars_per_point": fable, "spread": None}, "opus": {"dollars_per_point": opus, "spread": None}}
+        return json.dumps({"date": date, "meter": meter, "models": m}) + "\n"
+
+    def test_the_latest_seven_day_fit_is_passed_on(self):
+        self.two_models()
+        self.fits(self.row("2026-11-01", "seven_day", 1, 1) + self.row("2026-12-01", "seven_day", 5, 10)
+                  + self.row("2026-12-02", "five_hour", 1, 100))
+        self.assertEqual(standings.per_point(self.ledger), {"fable": 5, "opus": 10})
+        report = standings.standings(self.ledger, self.register(), "claude", self.now)
+        self.assertEqual(self.spent(report), {"alpha": 4.0, "beta": 2.0})
+
+    def test_a_missing_or_unreadable_file_changes_nothing(self):
+        self.two_models()
+        reg = self.register()
+        for text in (None, "", "not json\n{\n"):
+            if text is not None:
+                self.fits(text)
+            self.assertEqual(standings.per_point(self.ledger), {})
+            self.assertEqual(self.spent(standings.standings(self.ledger, reg, "claude", self.now)), {"alpha": 3.0, "beta": 3.0})
+
+
 class Standings(Room):
     def test_standings_match_hand_worked_numbers(self):
         self.week()
