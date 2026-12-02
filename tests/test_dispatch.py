@@ -988,6 +988,19 @@ class WithLedger(unittest.TestCase):
         self.assertTrue(any("merge conflicts" in a for a in actions))
         self.assertIn((95, ("status:ready", "needs:changes"), ("status:review", "status:in-progress")), fake.label_calls)
 
+    def test_conflicting_pr_of_an_issue_waiting_for_the_director_is_left_alone(self):
+        """commonroom#739: blocked + needs:director gets no label change and no comment; released, it goes back as usual."""
+        detail = {"number": 96, "headRefName": "i95-x", "mergeable": "CONFLICTING", "commits": [], "comments": [],
+                  "statusCheckRollup": []}
+        for labs, back in ((["status:blocked", "needs:director"], False), (["status:review"], True)):
+            fake = FakeBoard([issue(95, labs)], prs=[{"number": 96, "headRefName": "i95-x"}], details={96: detail})
+            said = []
+            fake.comment = lambda n, body: said.append(n)
+            d = dispatch.Dispatcher(cfg_with(self.tmp.name), self.ledger, board=fake, log=lambda *_: None)
+            d.housekeeping()
+            self.assertEqual(bool(fake.label_calls), back)
+            self.assertEqual(95 in said, back)
+
     def test_red_ci_goes_back_to_builder_and_infra_cancellations_rerun(self):
         issues = [issue(65, ["status:review"]), issue(66, ["status:review"])]
         red = {"number": 85, "headRefName": "i65-x", "mergeable": "MERGEABLE", "commits": [], "comments": [],
