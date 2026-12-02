@@ -1,6 +1,6 @@
 # Charter: {{project}}
 
-What the owner wants, in the owner's words. The room never changes it.
+What he wants, in his words. The room never changes it.
 
 ## The outcome, and why
 

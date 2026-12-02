@@ -1170,6 +1170,12 @@ def _git(cwd, *argv) -> str | None:
 SESSION_ENV = "CLAUDE_CODE_SESSION_ID"
 
 
+def words_line(session: str) -> str:
+    """The brief's pointer to the session's words file (#633), or "" when the session has none."""
+    path = words.file_of(session)
+    return f" His words as he typed them: `{path}`." if path and path.is_file() else ""
+
+
 def write_handoff(reg: registry.Registry, p: registry.Project, ledger: Ledger, text: str, session: str, reason: str,
                   context: int | None = None, cwd=None, now: float | None = None) -> Path:
     """One new file `handoffs/<stamp>-<session>.md` in the project's room folder, never an existing one (#363). The part
@@ -1199,7 +1205,7 @@ def write_handoff(reg: registry.Registry, p: registry.Project, ledger: Ledger, t
     else:
         code = f"{cwd} is not in a git repository."
     body = "\n".join(head) + "\n" + fill_way(HANDOFF, session=session, at=f"{stamp:%a %d %b %Y %H:%M} (local time)",
-                                            reason=reason, work="\n".join(work), code=code,
+                                            reason=reason, work="\n".join(work), code=code, words=words_line(session),
                                             text=text.replace("\r\n", "\n").strip("\n")) + "\n"
     folder = prepare(p) / "handoffs"
     folder.mkdir(exist_ok=True)
