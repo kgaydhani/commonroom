@@ -25,8 +25,8 @@ SECRET_PATTERNS = (
     ("a private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY")),
     ("a bearer token", re.compile(r"\bbearer\s+[A-Za-z0-9._~+/=-]{16,}", re.I)),
     ("a password or secret", re.compile(r"\b(?:pass(?:word|wd)?|pwd|secret|token|api[_ -]?key)\b\s*(?:is\s*)?[:=]\s*\S{4,}", re.I)),
-    ("a long random string", re.compile(r"\b[A-Za-z0-9+/_-]{40,}\b")),
 )
+LONG_RUN = re.compile(r"\b[A-Za-z0-9+/_-]{40,}\b")  # Checked apart: a path or URL is let through.
 DATED = re.compile(r"^\d{4}-\d{2}-\d{2} \S")
 
 
@@ -67,8 +67,22 @@ def save(lines: list[str], home: Path | None = None) -> None:
     os.replace(tmp, target)
 
 
+def _is_path_like(run: str) -> bool:
+    """A folder path or URL: `/` separators, short word-like parts, no `+`. A base64 blob fails this."""
+    if "/" not in run or "+" in run:
+        return False
+    parts = [x for x in run.split("/") if x]
+    return all(len(x) < 40 and not (len(x) >= 16 and re.search(r"[a-z]", x) and re.search(r"[A-Z]", x)
+                                    and re.search(r"\d", x)) for x in parts)
+
+
 def secret_kind(text: str) -> str | None:
-    return next((kind for kind, rx in SECRET_PATTERNS if rx.search(text)), None)
+    kind = next((kind for kind, rx in SECRET_PATTERNS if rx.search(text)), None)
+    if kind:
+        return kind
+    if any(not _is_path_like(m.group()) for m in LONG_RUN.finditer(text)):
+        return "a long random string"
+    return None
 
 
 def add(text: str, home: Path | None = None, today: date | None = None) -> list[str]:
