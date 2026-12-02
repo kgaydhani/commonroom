@@ -37,6 +37,15 @@ class ExternalClaim(unittest.TestCase):
         job, _, _ = d.pick({"claude": gate.Verdict(True, "ok"), "codex": gate.Verdict(False, "x")})
         self.assertEqual(job.issue["number"], 667)
 
+    def test_a_ready_issue_already_parked_is_never_built(self):
+        """commonroom#608: a build claimed on an issue already carrying needs:director or parked would read that label as
+        a park during the build and never reach review."""
+        issues = [issue(1, ["status:ready", "role:builder", "prio:top", "needs:director"]),
+                  issue(2, ["status:ready", "role:builder", "prio:top", "parked"]),
+                  issue(3, ["status:ready", "role:builder", "prio:low"])]
+        d = self.dispatcher(FakeBoard(issues))
+        self.assertEqual([i["number"] for i in d.ready_builds(issues)], [3])
+
     def test_an_external_claim_is_never_stale(self):
         stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 2 * 3600))
         held = issue(607, ["status:in-progress", dispatch.EXTERNAL]) | {"updatedAt": stamp}
