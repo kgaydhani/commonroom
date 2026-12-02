@@ -30,8 +30,9 @@ class RoomFindings(unittest.TestCase):
         }))
 
     def room(self, *args, code=0):
+        # 120 s, not 15: a loaded parallel suite can take longer than 15 s to start room.py (commonroom#757).
         result = subprocess.run([sys.executable, str(ROOM), "finding", *args], cwd=self.outside,
-                                capture_output=True, encoding="utf-8", timeout=15)
+                                capture_output=True, encoding="utf-8", timeout=120)
         self.assertEqual(result.returncode, code, result.stderr)
         return result.stdout.strip()
 
