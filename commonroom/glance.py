@@ -8,7 +8,7 @@ import time
 from collections import Counter
 from datetime import date, datetime
 
-from commonroom import person, places
+from commonroom import carried, person, places
 
 OFFERS = "session-offers.json"   # written by the prompt hook (commonroom#580): {session: {"at": time}}
 
@@ -99,8 +99,15 @@ def _findings(ledger, now: float, landed) -> dict:
     return out
 
 
-def layer(ledger, now: float | None = None, landed=None) -> dict:
+def _carried(now: float, reg, transcripts) -> dict:
+    try:
+        return carried.weekly(now, reg, transcripts)
+    except Exception as e:   # noqa: BLE001 - one figure failing must not take the section down
+        return {"error": f"the session records could not be read ({e})"}
+
+
+def layer(ledger, now: float | None = None, landed=None, reg=None, transcripts=None) -> dict:
     now = time.time() if now is None else now
     since = day_start(now)
     return {"since": since, "routes": _routes(ledger, since), "offers": _offers(since), "person": _person(now),
-            "findings": _findings(ledger, now, landed)}
+            "findings": _findings(ledger, now, landed), "carried": _carried(now, reg, transcripts)}

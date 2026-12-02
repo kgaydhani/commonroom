@@ -194,6 +194,14 @@ function render(d) {
     if (f) {
       fig(f.received === 0 ? "No findings received in the last 7 days." : `Findings received in the last 7 days: ${f.received}. Led to a change (an issue closed with a merged PR): ${f.led_to_change === null ? "unknown" : f.led_to_change}.${f.note ? " " + f.note : ""}`, f);
     }
+    const c = L.carried;
+    if (c && c.error) el("p", `Context carried and other places' folders: ${c.error}.`, "bad", ly);
+    else if (c) {
+      const pc = x => x.share === null ? "no data" : Math.round(x.share * 100) + "%";
+      const wk = x => new Date(x.week * 1000).toLocaleDateString();
+      fig("Share of his usage that was context carried, by week: " + c.context.weeks.map(x => `${wk(x)} ${pc(x)}`).join(", ") + ".", c.context);
+      fig("Share of tool calls (that name a path) landing in another place's folder, by week: " + c.foreign.weeks.map(x => `${wk(x)} ${pc(x)}`).join(", ") + ".", c.foreign);
+    }
     fig(p.lines === 0 ? "The person file is empty." : `Person file: ${p.lines} of ${p.max_lines} lines, about ${p.tokens} of ${p.max_tokens} tokens; oldest line ${p.oldest ? p.oldest + " (" + p.oldest_days + " days old)" : "undated"}.`, p);
   }
 
