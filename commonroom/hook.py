@@ -285,11 +285,14 @@ def _offered(session: str, now: float, record: bool = False) -> bool:
     return False
 
 
-def _place_count(dirs: list[str], git_roots: dict, budget: float = LIMIT / 4) -> int:
+GIT_BUDGET = LIMIT / 4   # seconds `_place_count` may spend asking Git per prompt (#705)
+
+
+def _place_count(dirs: list[str], git_roots: dict, budget: float | None = None) -> int:
     """Count projects, Git repositories and saved places that contain the scanned directories. `git_roots` remembers each
     folder's Git root (or "" for none) so Git runs at most once per folder per session; it is filled in here. When `budget`
     seconds run out, folders not yet asked count as their own roots and are asked on a later prompt."""
-    stop = time.monotonic() + budget
+    stop = time.monotonic() + (GIT_BUDGET if budget is None else budget)
     project_roots = {sessions.path_key(p.path) for p in registry.load(check=False).projects.values()}
     known_places = sorted(places.load()["places"], key=len)
     roots = set()

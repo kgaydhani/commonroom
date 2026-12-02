@@ -1023,6 +1023,7 @@ class FreshStart(Hook):
         self.assertEqual(self.prompt(path, cwd=self.elsewhere), "")
 
     @unittest.skipUnless(GIT, "git is required for checkout and worktree tests")
+    @mock.patch.object(hook, "GIT_BUDGET", 60.0)   # a loaded test machine can take over 0.5 s for four git calls
     def test_git_subfolders_and_linked_worktrees_count_with_the_main_checkout(self):
         git(self.alpha, "init", "-q")
         git(self.alpha, "add", "room.toml")
@@ -1043,6 +1044,7 @@ class FreshStart(Hook):
         self.assertIn("4 folders wide", self.prompt(path, cwd=self.elsewhere))
 
     @unittest.skipUnless(GIT, "git is required for checkout and worktree tests")
+    @mock.patch.object(hook, "GIT_BUDGET", 60.0)   # a loaded test machine can take over 0.5 s for four git calls
     def test_git_runs_once_per_folder_across_prompts(self):
         git(self.alpha, "init", "-q")
         path = self.long_transcript(0.5, self.subfolders(self.alpha))
