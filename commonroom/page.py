@@ -216,10 +216,10 @@ def _activity(runs, cfg, items, waiting, remote, since, now) -> dict:
 
 
 def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts: Path | None = None, trail=None,
-               *, last_opened: float | None = None, activity=None) -> dict:
+               *, last_opened: float | None = None, activity=None, landed=None) -> dict:
     """The page as data. `reg`: the registry (default: the room home's); `queue(repo)`: the owner's open tasks there;
     `trail(project, notes)`: the board's issues for those notes. `activity(repo, (log_repo, log_number), since)` reads GitHub.
-    `last_opened` is the build time of the previous export the owner actually opened, when supplied."""
+    `landed()`: issue numbers a merged PR closed (for the findings figure). `last_opened` is the build time of the previous export the owner actually opened, when supplied."""
     known_open = last_opened is not None and math.isfinite(last_opened) and 0 <= last_opened <= now
     since = last_opened if known_open else now - 86400
     problem = None
@@ -310,7 +310,7 @@ def page_state(ledger, cfg: dict, now: float, reg=None, queue=None, transcripts:
     except Exception:
         routes = []
     try:
-        layer = glance.layer(ledger, now)
+        layer = glance.layer(ledger, now, landed)
     except Exception as e:
         layer = {"error": str(e)}
     return {"now": now, "routes": routes, "layer": layer, "weekly_activity": _weekly_activity(ledger, cfg, reg, names, now), "limits": limits.in_force(ledger.path.parent),

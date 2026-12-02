@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from commonroom import glance, page, person
+from commonroom import dashboard, glance, page, person
 from commonroom.ledger import Ledger
 from tests.test_dispatch import cfg_with
 
@@ -67,7 +67,50 @@ class Glance(unittest.TestCase):
         d = page.page_state(self.ledger, cfg_with(self.home), time.time())
         json.dumps(d)
         self.assertEqual(d["layer"]["routes"]["total"], 1)
-        self.assertEqual(set(d["layer"]), {"since", "routes", "offers", "person"})
+        self.assertEqual(set(d["layer"]), {"since", "routes", "offers", "person", "findings"})
+
+    def _finding(self, age_days, outcome=None, issue=None):
+        n = self.ledger.add_room_finding("D:/scratch/nowhere", "a gap", None)
+        self.ledger.db.execute("UPDATE room_findings SET at=? WHERE id=?", (NOW - age_days * 86400, n))
+        if outcome:
+            self.ledger.resolve_room_finding(n, outcome, issue, "why" if outcome == "closed" else None)
+
+    def test_findings_this_week_and_how_many_led_to_a_merged_change(self):
+        self._finding(1, "created", 10)     # issue 10 closed by a merged PR
+        self._finding(2, "attached", 10)    # joined the same issue
+        self._finding(3, "created", 11)     # issue still open
+        self._finding(4, "closed")          # closed with a reason: no change
+        self._finding(5)                    # not triaged yet
+        self._finding(9, "created", 10)     # older than a week: left out
+        f = glance.layer(self.ledger, NOW, lambda: {10, 12})["findings"]
+        self.assertEqual((f["received"], f["led_to_change"]), (5, 2))
+        self.assertTrue(f["how"] and f["leaves_out"])
+
+    def test_findings_change_count_is_unknown_when_github_cannot_be_read(self):
+        self._finding(1, "created", 10)
+        for landed in (None, lambda: None, mock.Mock(side_effect=RuntimeError("gh"))):
+            f = glance.layer(self.ledger, NOW, landed)["findings"]
+            self.assertEqual((f["received"], f["led_to_change"]), (1, None))
+        self.assertIn("note", f)
+
+    def test_no_findings_is_a_zero_and_the_page_state_passes_the_lookup_through(self):
+        self.assertEqual(glance.layer(self.ledger, NOW, lambda: set())["findings"]["received"], 0)
+        self._finding(1, "created", 7)
+        d = page.page_state(self.ledger, cfg_with(self.home), time.time(), landed=lambda: {7})
+        json.dumps(d)
+        self.assertEqual(d["layer"]["findings"]["led_to_change"], 1)
+
+    def test_landed_reads_closing_references_of_merged_prs(self):
+        shown = [{"number": 5, "closingIssuesReferences": [{"number": 10}]}, {"number": 6, "closingIssuesReferences": []}]
+        dashboard._cache.clear()
+        with mock.patch.object(dashboard.board, "gh", return_value=shown) as gh:
+            self.assertEqual(dashboard._landed("owner/repo")(), {10})
+        self.assertIn("closingIssuesReferences", gh.call_args[0][0][-1])
+        dashboard._cache.clear()
+        with mock.patch.object(dashboard.board, "gh", side_effect=RuntimeError("down")):
+            self.assertIsNone(dashboard._landed("owner/repo")())
+        self.assertIsNone(dashboard._landed(None))
+        dashboard._cache.clear()
 
 
 if __name__ == "__main__":

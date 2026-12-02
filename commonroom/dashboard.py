@@ -107,6 +107,20 @@ def _board_activity(repo: str | None, log: tuple[str, int] | None, since: float)
     return {**result, "error": " ".join(messages) or None}
 
 
+def _landed(repo: str | None):
+    """The issue numbers a merged PR in `repo` closed, at most once a minute; None when there is no repo or GitHub can't be read."""
+    if not repo:
+        return None
+    def read():
+        found = cached(f"landed:{repo}", 60, lambda: board.gh([
+            "pr", "list", "--repo", repo, "--state", "merged", "--limit", "1000",
+            "--json", "number,closingIssuesReferences"]))
+        if not isinstance(found, list):
+            return None
+        return {i["number"] for pr in found for i in pr.get("closingIssuesReferences") or []}
+    return read
+
+
 def page_data(cfg: dict, *, now: float | None = None, last_opened: float | None = None) -> dict:
     """The one page's data (commonroom#248): see `commonroom.page`."""
     ledger = Ledger()
@@ -114,7 +128,8 @@ def page_data(cfg: dict, *, now: float | None = None, last_opened: float | None 
         trusted = config_mod.trusted(cfg)
         return page.page_state(ledger, cfg, time.time() if now is None else now,
                                queue=lambda repo: cached("owner:" + repo, 30, lambda: owner_queue(repo, trusted)),
-                               trail=_cached_trail, last_opened=last_opened, activity=_board_activity)
+                               trail=_cached_trail, last_opened=last_opened, activity=_board_activity,
+                               landed=_landed(cfg["project"].get("repo")))
     finally:
         ledger.close()
 
