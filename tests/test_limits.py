@@ -227,6 +227,16 @@ class MatcherTest(unittest.TestCase):
         for cmd in ("echo 'cd x && git push origin'", 'echo "a; git push"', "git commit -m 'no git push | here'"):
             self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
 
+    def test_substitutions_and_shell_wrappers_are_looked_into(self):
+        for cmd in ("echo $(git push)", "echo `git push`", 'echo "x $(cd a && git push)"', "bash -c 'git push'",
+                    'sh -c "git push origin"', 'pwsh -Command "git push"', "bash -lc 'ls; git push'",
+                    "bash -c 'echo $(git push)'"):
+            self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
+
+    def test_single_quoted_text_not_passed_to_a_shell_is_not_blocked(self):
+        for cmd in ("echo '$(git push)'", "echo '`git push`'", "echo 'bash -c git push'", "echo bash -c 'ls'"):
+            self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
+
     def test_plain_commands_match_as_before(self):
         self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": "git push origin"}))
         self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "git status"}))
@@ -234,3 +244,13 @@ class MatcherTest(unittest.TestCase):
     def test_a_prefix_rule_matches_the_bare_command(self):
         self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": "git push"}))
         self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": "git pushx"}))
+
+    def test_deeply_nested_and_unclosed_substitutions_stay_fast(self):
+        import time
+        rule = "Bash(git push:*)"
+        nested = "$(" * 50 + "git push" + ")" * 50
+        start = time.monotonic()
+        self.assertTrue(limits.matches(rule, "Bash", {"command": "echo " + nested}))
+        self.assertTrue(limits.matches(rule, "Bash", {"command": "echo $($($(git push)))"}))
+        self.assertFalse(limits.matches(rule, "Bash", {"command": "echo " + "$( " * 200}))
+        self.assertLess(time.monotonic() - start, 5)
