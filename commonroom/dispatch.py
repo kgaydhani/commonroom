@@ -2417,6 +2417,8 @@ class Dispatcher:
         issue = next((i for i in everything if i["number"] == issue_no), None)
         if not issue or issue["state"] != "OPEN" or "status:ready" in labels(issue):
             return []
+        if {"status:blocked", "needs:director"} & set(labels(issue)):
+            return []                      # waiting for the director: the conflict is found again once it is released (#739)
         if EXTERNAL in labels(issue):
             return self.tell_external(issue, f"PR #{pr['number']} {CONFLICTS_MAIN}. Its owner merges origin/main into the branch "
                                              f"and resolves the conflicts; the room doesn't build {EXTERNAL} issues.")

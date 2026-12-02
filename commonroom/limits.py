@@ -138,37 +138,57 @@ def _substitutions(command: str, powershell: bool) -> list[str]:
     return out
 
 
+_FIRST = re.compile(r"""\s*("[^"]*"|'[^']*'|\S+)(.*)""", re.S)
+MAX_DEPTH = 256  # nested $(...), backtick and wrapper levels; deeper is refused (TooDeep), never run through
+MAX_WORK = 200_000  # total characters examined across every level of one command
+
+
+class TooDeep(Exception):
+    """A command nests substitutions or shell wrappers past MAX_DEPTH: the matcher treats it as matching."""
+
+
 def _wrapped(statement: str) -> tuple[str, bool] | None:
     """The command string a `bash -c` / `pwsh -Command` style wrapper runs, if this statement is one."""
-    try:
-        tokens = shlex.split(statement)
-    except ValueError:
+    m = _FIRST.fullmatch(statement)
+    if not m:
         return None
-    if not tokens:
-        return None
-    shell = re.sub(r"\.exe$", "", re.split(r"[/\\]", tokens[0])[-1].lower())
+    # the program is read without shlex, which would drop the backslashes of a Windows path to bash.exe
+    program = m.group(1).strip("\"'")
+    shell = re.sub(r"\.exe$", "", re.split(r"[/\\]", program)[-1].lower())
     if shell not in _SHELLS:
         return None
-    for k, token in enumerate(tokens[1:], 1):
+    try:
+        tokens = shlex.split(m.group(2))
+    except ValueError:
+        return None
+    for k, token in enumerate(tokens):
         if token.lower() in _COMMAND_FLAGS and k + 1 < len(tokens):
             return " ".join(tokens[k + 1:]), shell in _POWERSHELLS
     return None
 
 
-def statements(command: str, *, powershell: bool = False) -> list[str]:
-    """Statements of a command, including those inside $(...), backticks and shell wrappers."""
+def statements(command: str, _depth: int = 0, _budget: list[int] | None = None, *, powershell: bool = False) -> list[str]:
+    """Statements of a command, including those inside $(...), backticks and shell wrappers.
+    Raises TooDeep past MAX_DEPTH levels, or once the characters examined across all levels pass
+    MAX_WORK (a substitution inside a wrapper payload is reached twice per level, so depth alone
+    does not bound the work)."""
+    if _budget is None:
+        _budget = [MAX_WORK]
+    _budget[0] -= len(command) + 1
+    if _depth > MAX_DEPTH or _budget[0] < 0:
+        raise TooDeep
     parts = _split(command, powershell)
     if powershell:
         # Keep full statements matchable even when their arguments contain expression groups.
         parts = list(dict.fromkeys([*parts, *_split(command, powershell, expressions=True)]))
     out = parts.copy()
     for inner in _substitutions(command, powershell):
-        out.extend(statements(inner, powershell=powershell))
+        out.extend(statements(inner, _depth + 1, _budget, powershell=powershell))
     for stmt in parts:
         wrapped = _wrapped(stmt)
         if wrapped:
             payload, inner_powershell = wrapped
-            out.extend(statements(payload, powershell=inner_powershell))
+            out.extend(statements(payload, _depth + 1, _budget, powershell=inner_powershell))
     return out
 
 
@@ -230,8 +250,13 @@ def matches(rule: str, tool: str, tool_input: dict) -> bool:
         command = tool_input.get("command")
         if not isinstance(command, str):
             return False
-        return spec is None or any(_glob(spec, c, False) for c in
-                                   [command.strip(), *statements(command, powershell=tool == "PowerShell")])
+        if spec is None:
+            return True
+        try:
+            parts = statements(command, powershell=tool == "PowerShell")
+        except TooDeep:
+            return True   # fail closed: too deeply nested to read
+        return any(_glob(spec, c, False) for c in [command.strip(), *parts])
     if spec is None:
         return True
     target = tool_input.get("file_path") or tool_input.get("path") or tool_input.get("notebook_path")

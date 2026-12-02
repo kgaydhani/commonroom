@@ -50,7 +50,7 @@ class Budget(unittest.TestCase):
 
     def test_the_handshake_templates_count_toward_the_same_budget(self):
         self.assertEqual(sorted(p.name for p in HANDSHAKE.iterdir()), ["README.md", "answer-back.md", "charter.md", "cold-return.md", "compacted.md", "decisions-more.md", "decisions.md", "digest.md", "finding.md", "fresh-start.md", "handoff-offer.md", "handoff.md", "hands.md", "home-start.md", "place-start.md", "places-recent.md", "pre-compact.md", "reply.md",
-                                                                     "session-start.md", "words-carry.md"])
+                                                                     "session-start.md", "words-carry-partial.md", "words-carry.md"])
         with tempfile.TemporaryDirectory() as tmp:
             handshake = Path(tmp) / "handshake"
             shutil.copytree(HANDSHAKE, handshake)

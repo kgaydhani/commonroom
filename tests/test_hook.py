@@ -1092,6 +1092,8 @@ class FreshStart(Hook):
 class WordsCarried(Hook):
     """commonroom#632: his own words come back after compaction and with a taken handover; PreCompact asks the summary to quote."""
 
+    READ_WORDS = "Use Read on the whole file before replying:"
+
     def keep(self, session, entries):
         folder = self.home / "words"
         folder.mkdir(parents=True, exist_ok=True)
@@ -1124,6 +1126,9 @@ class WordsCarried(Hook):
         carried = text[len(plain):]
         self.assertIn("(0 left out)", carried)
         self.assertIn(str(path), carried)
+        self.assertNotIn(self.READ_WORDS, carried)
+        whole = words.carry("s1", words.HOOK_CHARS)
+        self.assertEqual(words.carry("s1", words.size(whole)), whole)
         self.assertEqual(carried.split("\n", 2)[2], "2026-01-02 03:00 first thing\nover two lines\n2026-01-02 03:01 second\n2026-01-02 03:02 third")
         self.assertEqual(self.added(self.elsewhere, raw=True, source="startup"), plain)   # only a compaction carries
         self.assertEqual(self.added(self.elsewhere, raw=True, source="compact", session_id="other"), plain)
@@ -1149,26 +1154,39 @@ class WordsCarried(Hook):
         with mock.patch.dict(policy.DEFAULTS, words_carry_tokens=100):
             text = self.added(self.elsewhere, raw=True, source="compact")
         self.assertIn("aaaa", text)
+        self.assertIn(self.READ_WORDS, text)
+
+    def assert_partial_record(self, carried, path, limit):
+        entries = path.read_text(encoding="utf-8").splitlines()
+        header, *shown = carried.splitlines()
+        self.assertLessEqual(words.size(carried), limit)
+        self.assertEqual(shown[0], entries[0])
+        self.assertEqual(shown[-1], entries[-1])
+        self.assertGreater(len(entries) - len(shown), 0)
+        self.assertIn(f"({len(entries) - len(shown)} left out)", header)
+        self.assertIn(f"{self.READ_WORDS} {path}", header)
 
     def test_a_long_record_stays_inside_what_claude_code_passes_on_inline(self):
         """Over 10,000 characters a hook's text becomes a file path and a short preview, whatever the token budget says."""
-        path = self.keep("s1", [f"m{i:03d} 😀 " + "x" * 400 for i in range(300)])   # about 120,000 characters
+        path = self.keep("s1", [f"m{i:03d} 😀 " + "x" * 400 for i in range(100)])   # about 40,000 characters
+        self.assert_partial_record(words.carry("s1", words.HOOK_CHARS), path, words.HOOK_CHARS)
+        plain = self.added(self.elsewhere, raw=True, source="compact", session_id="other")
         text = self.added(self.elsewhere, raw=True, source="compact")
+        carry = text.removeprefix(plain + "\n")
+        self.assert_partial_record(carry, path, words.HOOK_CHARS - words.size(plain) - 1)
         self.assertLessEqual(words.size(text), words.HOOK_CHARS)
         self.assertGreater(words.size(text), words.HOOK_CHARS - 1000)   # and uses the room there is
-        for part in ("m000 ", "m299 ", str(path), hook.FINDING):
+        for part in ("m000 ", "m099 ", str(path), hook.FINDING):
             self.assertIn(part, text)
         self.keep("s2", ["😀" * 30000])   # one message, two units each: cut and marked, still inside
         text = self.added(self.elsewhere, raw=True, source="compact", session_id="s2")
         self.assertLessEqual(words.size(text), words.HOOK_CHARS)
         self.assertTrue(text.endswith("😀" + words.CUT))
-        carried = words.carry("s1", words.SHELL_CHARS)   # what `handoff take` prints
-        self.assertLessEqual(words.size(carried), words.SHELL_CHARS)
-        self.assertGreater(words.size(carried), words.HOOK_CHARS)
 
     def test_a_taken_handover_prints_the_words_of_the_session_that_wrote_it(self):
         self.register()
-        self.keep("old-1", ["foundational rule", "later correction"])
+        path = self.keep("old-1", [f"record {i:02d} " + "x" * 400 for i in range(100)])
+        self.keep("new-1", ["words from the receiving session"])
         p = registry.load().projects["alpha"]
         folder = handshake.prepare(p) / "handoffs"
         folder.mkdir(exist_ok=True)
@@ -1181,7 +1199,9 @@ class WordsCarried(Hook):
             self.addCleanup(os.chdir, before)
             self.assertEqual(cli.main(["handoff", "take", brief.name, "--session", "new-1"]), 0)
         self.assertIn("took " + brief.name, out.getvalue())
-        self.assertIn("2026-01-02 03:00 foundational rule\n2026-01-02 03:01 later correction", out.getvalue())
+        carried = out.getvalue().split("\n", 1)[1].rstrip("\n")
+        self.assert_partial_record(carried, path, words.SHELL_CHARS)
+        self.assertGreater(words.size(carried), words.HOOK_CHARS)
 
 
 if __name__ == "__main__":
