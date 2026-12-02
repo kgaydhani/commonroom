@@ -33,6 +33,7 @@ TEMPLATES = Path(__file__).resolve().parent / "ways" / "handshake"
 README, CHARTER, DIGEST, REPLY, HANDOFF, DECISIONS, DECISIONS_MORE, HANDS = (
     read_way(TEMPLATES / f"{name}.md") for name in ("README", "charter", "digest", "reply", "handoff", "decisions", "decisions-more", "hands"))
 HANDOFF_OFFER = read_way(TEMPLATES / "handoff-offer.md")
+BRIEF = read_way(TEMPLATES / "brief.md")   # the handover brief's six parts (#581)
 WEEK = 7 * 86400
 NEWEST = 5                 # notes shown in the digest; `room notes` shows them all
 DECISIONS_SHOWN = 10       # standing decisions and bounds listed in the digest, however old (#365)
@@ -1359,6 +1360,13 @@ def _sender(reg: registry.Registry, p: registry.Project, given: str | None) -> s
     return here.name if here is not None and here.name != p.name else _user()
 
 
+def render_brief(p: registry.Project, words: str, private: list[str] | None = None) -> str:
+    """The handover brief skeleton (ways/handshake/brief.md) with his words as typed and this project's folder."""
+    named = [_one_line(x) for x in private or [] if _one_line(x)]
+    return fill_way(BRIEF, words=words.strip(), folder=folder_of(p),
+                    private=f" The private folders are {', '.join(named)}." if named else "")
+
+
 @_run
 def cmd_hand(args) -> int:
     """`hand [project] --to WHO "brief"` gives a piece of work; `hand done ID "result"` answers it (#368)."""
@@ -1379,6 +1387,8 @@ def cmd_hand(args) -> int:
         raise HandshakeError(f"refused: the {'result' if answering else 'brief'} is empty.")
     reg, p = _start(args)
     where, now = prepare(p), time.time()
+    if getattr(args, "skeleton", False) and not answering:
+        text = render_brief(p, text, getattr(args, "private", None))
     sender = _sender(reg, p, args.sender)
     ledger = Ledger()
     try:
