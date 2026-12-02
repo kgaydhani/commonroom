@@ -137,6 +137,7 @@ def _substitutions(command: str) -> list[str]:
 
 _FIRST = re.compile(r"""\s*("[^"]*"|'[^']*'|\S+)(.*)""", re.S)
 MAX_DEPTH = 256  # nested $(...), backtick and wrapper levels; deeper is refused (TooDeep), never run through
+MAX_WORK = 200_000  # total characters examined across every level of one command
 
 
 class TooDeep(Exception):
@@ -162,18 +163,23 @@ def _wrapped(statement: str) -> str | None:
     return None
 
 
-def statements(command: str, _depth: int = 0) -> list[str]:
+def statements(command: str, _depth: int = 0, _budget: list[int] | None = None) -> list[str]:
     """Statements of a command, including those inside $(...), backticks and shell wrappers.
-    Raises TooDeep past MAX_DEPTH levels, which also bounds the work for unclosed nesting."""
-    if _depth > MAX_DEPTH:
+    Raises TooDeep past MAX_DEPTH levels, or once the characters examined across all levels pass
+    MAX_WORK (a substitution inside a wrapper payload is reached twice per level, so depth alone
+    does not bound the work)."""
+    if _budget is None:
+        _budget = [MAX_WORK]
+    _budget[0] -= len(command) + 1
+    if _depth > MAX_DEPTH or _budget[0] < 0:
         raise TooDeep
     out = _split(command)
     for inner in _substitutions(command):
-        out.extend(statements(inner, _depth + 1))
+        out.extend(statements(inner, _depth + 1, _budget))
     for stmt in _split(command):
         payload = _wrapped(stmt)
         if payload:
-            out.extend(statements(payload, _depth + 1))
+            out.extend(statements(payload, _depth + 1, _budget))
     return out
 
 

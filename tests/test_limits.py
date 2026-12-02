@@ -247,6 +247,13 @@ class MatcherTest(unittest.TestCase):
             self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}))
             self.assertLess(time.monotonic() - start, 0.5)
 
+    def test_substitutions_inside_wrapper_payloads_do_not_cost_exponential_time(self):
+        for k in (20, 40, 200):
+            cmd = "bash -c echo $(" * k + "ls" + ")" * k
+            start = time.monotonic()
+            self.assertTrue(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}))
+            self.assertLess(time.monotonic() - start, 1)
+
     def test_single_quoted_text_not_passed_to_a_shell_is_not_blocked(self):
         for cmd in ("echo '$(git push)'", "echo '`git push`'", "echo 'bash -c git push'", "echo bash -c 'ls'"):
             self.assertFalse(limits.matches("Bash(git push:*)", "Bash", {"command": cmd}), cmd)
