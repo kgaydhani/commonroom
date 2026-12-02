@@ -186,6 +186,18 @@ class GoldenPrompts(unittest.TestCase):
         self.assertIn("X:/room/room.py\" check", rendered["ci-test-claude-build"])
         self.assertIn("(docs/machine.md)", rendered["sweep-environment"])
 
+    # commonroom#715: a Codex reviewer whose only errors are sandbox denials posts INCOMPLETE, not FAIL.
+    def test_no_ci_review_prompt_carries_the_sandbox_rule(self):
+        prompts = Path(__file__).resolve().parent.parent / "commonroom" / "ways" / "prompts"
+        template = (prompts / "review-no-ci.md").read_text(encoding="utf-8")
+        self.assertIn("every failure is the sandbox's", template)
+        self.assertIn("sandbox: git clone", template)
+        d = self.dispatcher("full", "codex")
+        d.board.pr_for_branch = lambda branch: None
+        text = d.prompt(JOBS["review"][0](), "i7-thing")
+        phrase = template.split("or every failure ")[1].split(" An approval")[0]
+        self.assertIn(phrase.replace("{{test}}", "python -m unittest"), text)
+
 
 class PublicRepoRule(unittest.TestCase):
     """commonroom#316: the build and review prompts say the repo may be public, and what must stay out of it."""
