@@ -19,6 +19,7 @@ from commonroom import ledger as ledger_mod
 from commonroom import install as install_mod
 from commonroom import card as card_mod
 from commonroom import home as home_mod
+from commonroom import drop as drop_mod
 from commonroom import places as places_mod
 from commonroom import schedule as schedule_mod
 from commonroom import doctor, starter, handshake, hook, jobtree, roomconfig, suitereport, trials
@@ -1234,6 +1235,24 @@ def cmd_places(args) -> int:
     return 0
 
 
+def cmd_drop(args) -> int:
+    """`room drop [place] <link or text>` ('-' reads the text from standard input): leave what happened somewhere the room
+    cannot see as a note in that place's inbox (the home place's when none is named). No model call."""
+    words = list(args.words)
+    data = places_mod.load()
+    which = words.pop(0) if len(words) > 1 and drop_mod.is_place(data, words[0]) else None
+    text = " ".join(words)
+    if text == "-":
+        text = sys.stdin.read()
+    try:
+        place, path = drop_mod.drop(data, which, text, args.source)
+    except drop_mod.DropError as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    print(f"dropped for {Path(place['path']).name} ({drop_mod.origin_of(text)}): {path}")
+    return 0
+
+
 def cmd_home(args) -> int:
     """Make the home place (once): a folder in the room home that is no project. No model call."""
     where, made = home_mod.create()
@@ -1533,6 +1552,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("card", help="one screen about a place or project: what it is for, its state, its method, who answers (no model call)"); p.add_argument("place", help="a name or a folder path"); p.set_defaults(func=cmd_card)
     p = sub.add_parser("route", help="record where something was sent: `route TO \"what\" --how note|hand|message|brief`, `route list`, `route undo ID`, `route answer ID \"text\"` (no model call)"); p.add_argument("words", nargs="+", metavar="TO text | list | undo ID"); p.add_argument("--how", default="message"); p.add_argument("--ask", action="store_true", help="a question: an answer is expected back"); p.add_argument("--within", type=int, help="hours the answer is expected in (default question_hours)"); p.add_argument("--from", dest="from_place"); p.add_argument("--session"); p.set_defaults(func=handshake.cmd_route)
     p = sub.add_parser("home", help="make the home place, a folder in the room home that is no project, where a session routes and starts work elsewhere (once)"); p.set_defaults(func=cmd_home)
+    p = sub.add_parser("drop", help="leave a link or text from somewhere the room cannot see as a note in a place's inbox (the home place's when none is named; '-' reads standard input)"); p.add_argument("words", nargs="+", metavar="[place] link-or-text"); p.add_argument("--source", help="where it came from, e.g. the app"); p.set_defaults(func=cmd_drop)
     p = sub.add_parser("places", help="folders you have worked in that are not projects, most recent first; `describe <place> \"line\"` sets a description (no model call)"); p.add_argument("action", nargs="?", choices=("describe",)); p.add_argument("place", nargs="?"); p.add_argument("line", nargs="?"); p.set_defaults(func=cmd_places)
     p = sub.add_parser("tokens", help="`collect`: keep per-session, per-model token counts from Claude Code's transcripts and Codex's session records (no model call)"); p.add_argument("action", choices=("collect",)); p.set_defaults(func=cmd_tokens)
     p = sub.add_parser("weights", help="what a meter point costs by model, latest and history; `record` keeps today's fit (no model call)"); p.add_argument("action", nargs="?", default="show", choices=("show", "record")); p.set_defaults(func=cmd_weights)
