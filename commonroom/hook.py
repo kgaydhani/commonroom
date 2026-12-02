@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -284,6 +285,36 @@ def _offered(session: str, now: float, record: bool = False) -> bool:
     return False
 
 
+def _place_count(dirs: list[str]) -> int:
+    """Count projects, Git repositories and saved places that contain the scanned directories."""
+    project_roots = {sessions.path_key(p.path) for p in registry.load(check=False).projects.values()}
+    known_places = sorted(places.load()["places"], key=len)
+    roots = set()
+    for cwd in dirs:
+        if (project := sessions._within(cwd, project_roots)) is not None:
+            roots.add(project)
+            continue
+        # Prefer Git over saved places, which can include entries discovered from individual subfolders.
+        if os.path.isdir(cwd):
+            try:
+                git = subprocess.run(
+                    ["git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"],
+                    cwd=cwd, capture_output=True, encoding="utf-8", errors="surrogateescape", timeout=0.5,
+                )
+                top, _, common = git.stdout.rstrip("\n").partition("\n")
+                if git.returncode == 0 and common:
+                    # Linked worktrees share a common Git directory. Use the main checkout's path when available.
+                    common_dir = Path(common)
+                    root = sessions.path_key(common_dir.parent if common_dir.name == ".git" else common_dir)
+                    roots.add(sessions._within(root, project_roots) or sessions._within(top, project_roots) or root)
+                    continue
+            except (OSError, subprocess.SubprocessError):
+                pass
+        # Discovery may record both a place and its subfolders. Use the outermost saved root.
+        roots.add(next((place for place in known_places if sessions._within(cwd, (place,))), cwd))
+    return len(roots)
+
+
 def fresh_start(data: dict, now: float | None = None) -> str:
     """The text to add for one UserPromptSubmit input, or "": the session began more than `fresh_start_days` days ago or
     has worked in more than `fresh_start_places` folders, and has not been told so yet (commonroom#580). It offers
@@ -300,11 +331,11 @@ def fresh_start(data: dict, now: float | None = None) -> str:
     state = _span(path, before)
     if state != {k: before.get(k) for k in state}:
         _store(SCANS, scans | {session: state | {"at": now}})
-    began, count = state["first"], len(state["dirs"])
+    began, dirs = state["first"], state["dirs"]
     days, limit = policy.DEFAULTS["fresh_start_days"], policy.DEFAULTS["fresh_start_places"]
     if began is not None and now - began > days * 86400:
         why = f"{int((now - began) // 86400)} days old"
-    elif count > limit:
+    elif len(dirs) > limit and (count := _place_count(dirs)) > limit:
         why = f"{count} folders wide"
     else:
         return ""

@@ -984,14 +984,63 @@ class FreshStart(Hook):
     NOW = ColdReturn.NOW
     transcript, prompt = ColdReturn.transcript, ColdReturn.prompt
 
+    def setUp(self):
+        super().setUp()
+        # The scratch room can be inside the source checkout under the sandbox.
+        ceiling = mock.patch.dict(os.environ, {"GIT_CEILING_DIRECTORIES": str(self.tmp)})
+        ceiling.start()
+        self.addCleanup(ceiling.stop)
+
     def long_transcript(self, days, folders, name="long.jsonl"):
+        if isinstance(folders, int):
+            folders = [self.tmp / f"f{i}" for i in range(folders)]
+
         def line(ago_days, cwd):
             at = datetime.fromtimestamp(self.NOW - ago_days * 86400, timezone.utc).isoformat()
             return json.dumps({"type": "user", "timestamp": at, "sessionId": "s1", "cwd": str(cwd)})
-        rows = [line(days - i * days / max(folders, 1) / 2, self.tmp / f"f{i}") for i in range(folders)] or [line(days, self.alpha)]
+        rows = [line(days - i * days / len(folders) / 2, cwd) for i, cwd in enumerate(folders)]
         path = self.tmp / name
-        path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        path.write_text("\n".join(rows or [line(days, self.alpha)]) + "\n", encoding="utf-8")
         return path
+
+    def subfolders(self, root):
+        folders = [root / f"part{i}" for i in range(4)]
+        for folder in folders:
+            folder.mkdir(parents=True)
+        return folders
+
+    def test_four_subfolders_of_one_registered_project_do_not_trigger_an_offer(self):
+        self.register()
+        path = self.long_transcript(0.5, self.subfolders(self.alpha))
+        self.assertEqual(self.prompt(path), "")
+        self.assertFalse((self.home / hook.OFFERED).exists())
+
+    def test_subfolders_of_a_saved_place_count_once_even_if_discovered_separately(self):
+        folders = self.subfolders(self.elsewhere)
+        places.save({"places": {os.path.normcase(str(p)): {"path": str(p)}
+                                for p in [self.elsewhere, *folders]}, "files": {}})
+        path = self.long_transcript(0.5, folders)
+        self.assertEqual(self.prompt(path, cwd=self.elsewhere), "")
+
+    @unittest.skipUnless(GIT, "git is required for checkout and worktree tests")
+    def test_git_subfolders_and_linked_worktrees_count_with_the_main_checkout(self):
+        git(self.alpha, "init", "-q")
+        git(self.alpha, "add", "room.toml")
+        git(self.alpha, "commit", "-q", "-m", "one")
+        tree = self.tmp / "side"
+        git(self.alpha, "worktree", "add", "-q", "-b", "side", str(tree))
+        main_folders = self.subfolders(self.alpha)
+        tree_folders = self.subfolders(tree)
+        other_roots = [self.tmp / f"else{i}" for i in range(3)]
+        for root in other_roots:
+            root.mkdir()
+        path = self.long_transcript(0.5, main_folders + tree_folders + other_roots[:2])
+        self.assertEqual(self.prompt(path, cwd=self.elsewhere), "")
+        self.register()
+        self.assertEqual(self.prompt(path, cwd=self.elsewhere), "")
+        with path.open("a", encoding="utf-8") as transcript:
+            transcript.write(json.dumps({"type": "user", "cwd": str(other_roots[2])}) + "\n")
+        self.assertIn("4 folders wide", self.prompt(path, cwd=self.elsewhere))
 
     def test_an_old_session_is_offered_once_with_the_handover_command(self):
         self.register()
@@ -1002,7 +1051,7 @@ class FreshStart(Hook):
         self.assertEqual(self.prompt(path), "")
 
     def test_a_wandering_session_is_offered_once_in_any_folder(self):
-        path = self.long_transcript(0.5, 4)
+        path = self.long_transcript(0.5, self.subfolders(self.tmp / "unrelated"))
         text = self.prompt(path, cwd=self.elsewhere)
         self.assertIn("4 folders wide", text)
         self.assertIn("room handoff <project> --session s1", text)
