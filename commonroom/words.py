@@ -5,7 +5,8 @@ that file back: the text a compacted session, or one taking a handover brief, is
 model: when the whole record fits it is all carried, in order; when it does not,
 the first messages and the newest ones are kept and the middle is left out, never only the tail, because what he said
 first is often what everything after it depends on (owner, 25 Nov 2026, commonroom#632). The full file's path is always
-given. The room it has is the smaller of `words_carry_tokens` (characters / 4) and what Claude Code passes on inline:
+given, with a read instruction when the inline record is incomplete. The room it has is the smaller of
+`words_carry_tokens` (characters / 4) and what Claude Code passes on inline:
 past that it gives the session only a file path and a short preview, which would lose nearly all of it.
 """
 from __future__ import annotations
@@ -19,7 +20,9 @@ from commonroom.waytext import fill_way, read_way
 SESSION_ID = re.compile(r"[a-zA-Z0-9_-]+")
 DEVICE_NAME = re.compile(r"CON|PRN|AUX|NUL|(?:COM|LPT)[0-9]", re.IGNORECASE)
 ENTRY = re.compile(r"^(?=\d{4}-\d\d-\d\d \d\d:\d\d )", re.MULTILINE)   # each entry opens with its stamp (hook._record_words)
-CARRY = read_way(Path(__file__).resolve().parent / "ways" / "handshake" / "words-carry.md")
+WAYS = Path(__file__).resolve().parent / "ways" / "handshake"
+CARRY = read_way(WAYS / "words-carry.md")
+READ_ALL = read_way(WAYS / "words-carry-partial.md")
 HEAD_SHARE = 0.4   # the part of the budget given to his first messages when the record does not fit
 HOOK_CHARS = 10000    # a hook's additionalContext, whole: https://code.claude.com/docs/en/hooks
 SHELL_CHARS = 25000   # a command's output, about 30,000 less CRLFs: https://code.claude.com/docs/en/tools-reference
@@ -76,16 +79,19 @@ def carry(session, limit: int) -> str:
     entries = [e for e in ENTRY.split(text) if e.strip()]
     if not entries:
         return ""
-    # the header at its longest, its newline, and the newline a cut first message gains
-    head = size(fill_way(CARRY, left=str(len(entries)), path=str(path))) + 2
+    body = "".join(entries).rstrip("\n")
+    header = fill_way(CARRY, left=0, action="All:", path=path)
+    if size(body) <= min(tokens * 4, limit - size(header) - 1):
+        return header + "\n" + body
+
+    # Reserve for the largest possible omission count and the newline a cut first entry gains.
+    head = size(fill_way(CARRY, left=len(entries), action=READ_ALL, path=path)) + 2
     budget = min(tokens * 4, limit - head)
-    if sum(map(size, entries)) <= budget:
-        shown, left = entries, 0
-    else:
-        first = _fit(entries, int(budget * HEAD_SHARE), newest=False)
-        last = _fit(entries[len(first):], budget - sum(map(size, first)), newest=True)
-        shown, left = first + last, len(entries) - len(first) - len(last)
+    first = _fit(entries, int(budget * HEAD_SHARE), newest=False)
+    last = _fit(entries[len(first):], budget - sum(map(size, first)), newest=True)
+    shown = first + last
     if not shown:
         return ""
     body = "".join(e if e.endswith("\n") else e + "\n" for e in shown)
-    return fill_way(CARRY, left=str(left), path=str(path)) + "\n" + body.rstrip("\n")
+    header = fill_way(CARRY, left=len(entries) - len(shown), action=READ_ALL, path=path)
+    return header + "\n" + body.rstrip("\n")
