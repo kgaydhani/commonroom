@@ -203,3 +203,39 @@ class DailyWeights(Setup):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WeightsClaims(Setup):
+    """commonroom#776: the weights-fit claim files are pruned by UTC day, and a failed prune never skips the fit."""
+    NOW = datetime(2026, 11, 26, 12, tzinfo=timezone.utc).timestamp()
+
+    def run_day(self):
+        d = self.dispatcher(self.cfg())
+        with mock.patch.object(dispatch.tokens_mod, "collect", return_value={"added": 0}), \
+                mock.patch.object(dispatch.tokens_mod, "read_rows", return_value=[]), \
+                mock.patch.object(dispatch.weights_mod, "fit", return_value=None) as fit, \
+                mock.patch.object(dispatch.weights_mod, "record", return_value=1):
+            d.collect_tokens(self.NOW)
+        return fit
+
+    def test_claims_older_than_three_utc_days_go_and_recent_ones_stay(self):
+        for day in ("2026-11-01", "2026-11-22", "2026-11-23", "2026-11-25"):
+            (self.home / f"weights-fit-{day}").write_text("", encoding="utf-8")
+        (self.home / "weights-fit-notes").write_text("", encoding="utf-8")
+        self.run_day()
+        self.assertEqual(sorted(p.name for p in self.home.glob("weights-fit-*")),
+                         ["weights-fit-2026-11-23", "weights-fit-2026-11-25", "weights-fit-2026-11-26", "weights-fit-notes"])
+
+    def test_a_failing_prune_is_logged_and_the_fit_is_still_recorded(self):
+        real = Path.unlink
+        (self.home / "weights-fit-2026-11-01").write_text("", encoding="utf-8")
+
+        def unlink(path, *a, **k):
+            if path.name.startswith("weights-fit-"):
+                raise PermissionError("denied")
+            return real(path, *a, **k)
+        with mock.patch.object(Path, "unlink", unlink):
+            fit = self.run_day()
+        self.assertEqual(fit.call_count, len(dispatch.weights_mod.METERS))
+        self.assertTrue(any("weights: pruning old claims failed" in l for l in self.logs), self.logs)
+        self.assertTrue(any("weights: recorded" in l for l in self.logs), self.logs)

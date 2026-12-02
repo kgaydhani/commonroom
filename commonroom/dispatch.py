@@ -3913,13 +3913,16 @@ class Dispatcher:
     def prune_token_claims(self, home: Path, now: float, keep_days: int = 3):
         """Remove `token-collect-<date>` claims older than `keep_days` days (today and yesterday always stay, so the
         atomic claim holds across midnight). A failure is logged and never stops the pass (commonroom#680)."""
+        self.prune_claims(home, "token-collect-", time.strftime("%Y-%m-%d", time.localtime(now - keep_days * 86400)), "tokens")
+
+    def prune_claims(self, home: Path, prefix: str, cutoff: str, label: str):
+        """Remove `<prefix><date>` claim files dated before `cutoff`. A failure is logged and never stops the caller."""
         try:
-            cutoff = time.strftime("%Y-%m-%d", time.localtime(now - keep_days * 86400))
-            for path in home.glob("token-collect-????-??-??"):
-                if re.fullmatch(r"token-collect-\d{4}-\d{2}-\d{2}", path.name) and path.name[len("token-collect-"):] < cutoff:
+            for path in home.glob(prefix + "????-??-??"):
+                if re.fullmatch(re.escape(prefix) + r"\d{4}-\d{2}-\d{2}", path.name) and path.name[len(prefix):] < cutoff:
                     path.unlink(missing_ok=True)
         except Exception as exc:
-            self.log(f"   tokens: pruning old claims failed: {type(exc).__name__}: {str(exc)[:200]}")
+            self.log(f"   {label}: pruning old claims failed: {type(exc).__name__}: {str(exc)[:200]}")
 
     def collect_tokens(self, now: float):
         """`room tokens collect` once per local day for the whole machine, not per project (commonroom#643). The day is
@@ -3962,10 +3965,7 @@ class Dispatcher:
                 pass
         except FileExistsError:
             return
-        cutoff = weights_mod._day(now - 3 * 86400)
-        for path in home.glob("weights-fit-????-??-??"):
-            if re.fullmatch(r"weights-fit-\d{4}-\d{2}-\d{2}", path.name) and path.name[len("weights-fit-"):] < cutoff:
-                path.unlink(missing_ok=True)
+        self.prune_claims(home, "weights-fit-", weights_mod._day(now - 3 * 86400), "weights")
         rows, kept = tokens_mod.read_rows(), 0
         for meter in weights_mod.METERS:     # too little data records nothing
             kept += weights_mod.record(weights_mod.fit(rows, self.ledger.usage_history("claude", meter, 0.0), meter, today=day))
