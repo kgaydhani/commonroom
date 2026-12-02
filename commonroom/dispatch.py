@@ -3338,7 +3338,7 @@ class Dispatcher:
 
         def blocked(i: dict) -> bool:
             return not merge_main_only(i) and any(n != i["number"] and areas(i) & held_areas for n, held_areas in held)
-        ready = [i for i in open_now if {"status:ready", "role:builder"} <= labels(i) and not labels(i) & {"owner:human", EXTERNAL} and not claimed(labels(i))
+        ready = [i for i in open_now if {"status:ready", "role:builder"} <= labels(i) and not labels(i) & {"owner:human", EXTERNAL, "needs:director", "parked"} and not claimed(labels(i))
                  and f"#{i['number']}" not in running and not blocked(i)
                  and (not self.milestone or (i.get("milestone") or {}).get("title") == self.milestone
                       or any(l.startswith("provider:") for l in labels(i)))
